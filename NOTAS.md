@@ -1,0 +1,5 @@
+- O Vigia avisa quando uma nova versão estiver disponível. Você decide quando instalar.
+- A atualização exibe o progresso e reabre o aplicativo com suas preferências.
+- As notas da nova versão aparecem na primeira abertura após a atualização.
+- A lista de personagens permite ativar ou desativar o PvP de uma conta e manter personagens fora do Vigia pelo nome.
+- O painel administrativo mostra o horário de Brasília, tem um atalho para as chaves e permite trocar a senha com pelo menos 10 caracteres.

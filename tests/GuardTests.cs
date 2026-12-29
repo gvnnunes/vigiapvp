@@ -1,0 +1,460 @@
+using System;
+using System.Linq;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
+using System.IO;
+using System.Globalization;
+namespace Vigia
+{
+    internal class GuardTests
+    {
+        static int passed;
+        static string digitFont;
+        static void Check(bool ok,string name)
+        {
+            if (!ok) throw new InvalidOperationException("FALHA: "+name);
+            passed++;
+        }
+        static Sample Info(string name,int? count,params string[] feed)
+        {
+            return new Sample {Name=name,Count=count,Feed=new HashSet<string>(feed)};
+        }
+        static void TestEvidence()
+        {
+            const string n="ArrobaTodos";
+            var a=Info(n,21);
+            string notice=Reading.Notice("  [01:05] [PvP] Rival derrotou ArrobaTodos!  ");
+            Check(notice=="RIVAL>ARROBATODOS","aviso com hora");
+            Check(Reading.Notice("[G]Fulano: Rival derrotou ArrobaTodos")==null,"mensagem de chat");
+            Check(Evidence.Reason(a,Info(n,21),true)==null,"PvE");
+            Check(Evidence.Reason(a,Info(n,22),true)!=null,"PvP");
+            Check(Evidence.Reason(a,Info(n,25),true)==null,"número inconsistente");
+            Check(Evidence.Reason(a,Info(n,22),false)==null,"sem log ou aviso");
+            Check(Evidence.Reason(a,Info(n,22,notice),false)!=null,"duas evidências visuais");
+            Check(Evidence.Reason(a,Info(n,21,notice),true)==null,"aviso com contador inalterado");
+            Check(Evidence.Reason(a,Info("Outro",22,notice),true)==null,"troca de personagem");
+            Check(Evidence.Reason(a,Info(n,null,notice),true)!=null,"aviso e log");
+            Check(Evidence.Reason(a,Info(n,null,"ARROBATODOS>RIVAL"),true)==null,"vítima invertida");
+            Check(Evidence.Reason(a,Info(n,null,"RIVAL>ARROBATODOS2"),true)==null,"prefixo de nick");
+            Check(Evidence.Reason(Info(n,21,notice),Info(n,null,notice),true)==null,"aviso antigo");
+            Check(Evidence.Reason(null,Info(n,22,notice),true)==null,"sem leitura de referência");
+            var q=new TextLine { Text="Deseja ativar Modo PvP ?",Bounds=new Rectangle(310,260,180,18)};
+            var y=new TextLine { Text="Sim",Bounds=new Rectangle(330,310,24,16)};
+            var no=new TextLine { Text="Não",Bounds=new Rectangle(435,310,24,16)};
+            var lines=new List<TextLine>{q,new TextLine { Text="Sim Não",Words=new List<TextLine>{y,no} }};
+            Check(Reading.Confirmation(lines,new Size(800,600)).IsEmpty,"não ativar ao pedir desativação");
+            Check(Reading.Confirmation(lines,new Size(800,600),true)==y.Bounds,"sim para ativar");
+            q.Text="Deseja desativar Modo PvP ?";
+            Check(Reading.Confirmation(lines,new Size(800,600))==y.Bounds,"sim");
+            Check(Reading.Confirmation(lines,new Size(800,600),true).IsEmpty,"não desativar ao pedir ativação");
+            q.Text="Deseja confirmar a troca?";
+            Check(Reading.Confirmation(lines,new Size(800,600)).IsEmpty,"outra modal");
+        }
+
+        internal sealed class Fake : IDesktop
+        {
+            class Window { public bool Board, Modal, Off; public int Hits,Yes; }
+            readonly Window[] win={null,new Window(),new Window(),new Window {Off=true},new Window()};
+            public bool died, WrongQuestion, ReplaceButton, HideFirstName;
+            public string Root;
+            public Action OnTick;
+            public int ClientCount=4;
+            public List<Client> Clients() { return Enumerable.Range(1,ClientCount).Select(i=>new Client{Pid=i,Hwnd=(IntPtr)i,Root=Root}).ToList(); }
+            public bool MissFirst;
+            public int[] FocusCount=new int[5];
+            public bool Focus(Client w) {
+                FocusCount[w.Pid]++;
+                return w.Pid!=4 && !(MissFirst && w.Pid==1 && FocusCount[1]==1);
+            }
+            public int Requests(int i) { return win[i].Hits; }
+            public int Confirmed(int i) { return win[i].Yes; }
+            public bool Active(int i) { return !win[i].Off; }
+            public void Begin() {} public void End() {} public void Wait(int ms) { if(ms==275 && OnTick!=null) OnTick(); }
+            static Bitmap Get(string name)
+            {
+                using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                using(var b=new Bitmap(s)) return new Bitmap(b);
+            }
+            public Bitmap Grab(Client w,bool background)
+            {
+                var b=new Bitmap(800,600);
+                Window v=win[w.Pid];
+                using(var g=Graphics.FromImage(b))
+                using(var hud=Get("hud.png"))
+                using(var panel=Get("panel.png"))
+                using(var font=new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel))
+                {
+                    g.Clear(Color.FromArgb(15,19,30));
+                    g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                    if(v.Off) {
+                        for(int x=78;x<114;x++) for(int y=24;y<61;y++) {
+                            Color c=hud.GetPixel(x,y);
+                            if(c.R>c.B+25) hud.SetPixel(x,y,Color.FromArgb(c.B,c.R*4/5,c.R));
+                        }
+                    }
+                    g.DrawImageUnscaled(hud,584,301);
+                    if(v.Board) {
+                        g.DrawImageUnscaled(panel,115,58);
+                        if(ReplaceButton && !v.Off) {
+                            using(var fmt=new StringFormat {Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
+                            using(var changedFont=new Font("Segoe UI",13,FontStyle.Bold,GraphicsUnit.Pixel)) {
+                                g.FillRectangle(Brushes.Black,146,456,322,33);
+                                g.DrawString("Desativar Modo PvP",changedFont,Brushes.White,new PointF(307,472),fmt);
+                            }
+                        }
+                        if(v.Off) {
+                            g.FillRectangle(Brushes.Black,251,214,126,27);
+                            g.DrawString("Modo PvP inativo",font,Brushes.AliceBlue,254,216);
+                            g.FillRectangle(Brushes.Black,136,406,336,40);
+                            g.FillRectangle(Brushes.Black,144,459,325,28);
+                            using(var fmt=new StringFormat {Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center})
+                            using(var buttonFont=new Font("Segoe UI",12,FontStyle.Bold,GraphicsUnit.Pixel))
+                                g.DrawString("Ativar Modo PvP",buttonFont,Brushes.White,
+                                    new RectangleF(139,452,336,40),fmt);
+                        }
+                        if(w.Pid!=1) {
+                            g.FillRectangle(Brushes.Black,248,152,180,23);
+                            g.DrawString(w.Pid==2?"Segundo":"Terceiro",font,Brushes.White,251,153);
+                        }
+                        if(HideFirstName && w.Pid==1) g.FillRectangle(Brushes.Black,248,152,180,23);
+                        if(w.Pid==1 && died) {
+                            using(var fonts=new PrivateFontCollection())
+                            using(var fmt=StringFormat.GenericTypographic) {
+                                fonts.AddFontFile(digitFont);
+                                using(var family=fonts.Families[0])
+                                using(var f=new Font(family,15,family.IsStyleAvailable(FontStyle.Bold)?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)) {
+                                    g.FillRectangle(Brushes.Black,366,281,60,21);
+                                    g.TextRenderingHint=TextRenderingHint.AntiAlias;
+                                    g.DrawString("22",f,Brushes.AliceBlue,368,281,fmt);
+                                }
+                            }
+                        }
+                    }
+                    if(v.Modal) {
+                        g.FillRectangle(Brushes.Black,210,218,380,164);
+                        string verb=v.Off!=WrongQuestion?"ativar":"desativar";
+                        g.DrawString("Deseja "+verb+" Modo PvP ?",font,Brushes.White,290,251);
+                        g.DrawString("Sim",font,Brushes.White,312,312);
+                        g.DrawString("Não",font,Brushes.White,450,312);
+                    }
+                }
+                return b;
+            }
+            public bool Click(Client w,Bitmap image,Rectangle box)
+            {
+                Point p=Reading.Center(box);
+                var v=win[w.Pid];
+                if (v.Modal && new Rectangle(308,300,57,40).Contains(p)) {
+                    v.Modal=false; v.Board=false; v.Yes++; v.Off=!v.Off;
+                } else if(v.Board && new Rectangle(450,89,30,30).Contains(p)) v.Board=false;
+                else if(!v.Board && new Rectangle(663,327,34,34).Contains(p)) v.Board=true;
+                else if(v.Board && new Rectangle(130,450,330,42).Contains(p)) {
+                    v.Hits++;
+                    if(w.Pid==2 || WrongQuestion) v.Modal=true;
+                    else { v.Board=false; v.Off=!v.Off; }
+                } else throw new Exception("Clique inesperado em "+p);
+                return true;
+            }
+        }
+
+        static void TestManual(ScreenText ocr)
+        {
+            var fake=new Fake();
+            var guard=new Guard(fake,ocr,Console.WriteLine,s=>{},CancellationToken.None);
+            var clients=fake.Clients();
+            string a=clients[0].Key,b=clients[1].Key,c=clients[2].Key,d=clients[3].Key;
+            var off=guard.Manual(false);
+            Check(off.Count==4 && off[a]==Result.Done && off[b]==Result.Done,"desativar em todas");
+            Check(!fake.Active(1) && !fake.Active(2) && fake.Confirmed(2)==1,"desativação manual confirmada");
+            Check(off[c]==Result.Inactive && fake.Requests(3)==0,"desativação preserva janela já inativa");
+            Check(off[d]==Result.Blocked && fake.Requests(4)==0,"desativação sem foco");
+            off=guard.Manual(false);
+            Check(off[a]==Result.Inactive && off[b]==Result.Inactive && off[c]==Result.Inactive &&
+                fake.Requests(1)==1 && fake.Requests(2)==1 && fake.Requests(3)==0,"desativar duas vezes");
+            var on=guard.Manual(true);
+            Check(on.Count==4 && on[a]==Result.Done && on[b]==Result.Done && on[c]==Result.Done,"ativar em todas");
+            Check(fake.Active(1) && fake.Active(2) && fake.Active(3) && fake.Confirmed(2)==2,"ativação manual confirmada");
+            Check(on[d]==Result.Blocked && fake.Requests(4)==0,"ativação sem foco");
+            on=guard.Manual(true);
+            Check(on[a]==Result.Active && on[b]==Result.Active && on[c]==Result.Active &&
+                fake.Requests(1)==2 && fake.Requests(2)==2 && fake.Requests(3)==1,"ativar duas vezes");
+
+            var invalid=new Fake { WrongQuestion=true };
+            var other=new Guard(invalid,ocr,Console.WriteLine,s=>{},CancellationToken.None);
+            on=other.Manual(true);
+            Check(on[a]==Result.Active && on[b]==Result.Active && invalid.Requests(1)==0 && invalid.Requests(2)==0,
+                "ativação preserva janelas já ativas em grupo misto");
+            Check(on[c]==Result.Unconfirmed && invalid.Requests(3)==1 && invalid.Confirmed(3)==0 && !invalid.Active(3),
+                "não confirmar diálogo de desativação durante ativação manual");
+        }
+
+        static Board WithNameExclusion()
+        {
+            return new Board(null,null,new RestartInfo(false,new List<PlayerRow>{
+                new PlayerRow {Name="aRRoBatodos"}
+            }));
+        }
+
+        static void TestSavedExclusion(ScreenText ocr)
+        {
+            // O primeiro comando chega antes da leitura inicial, sem PID ou janela salvos.
+            var fake=new Fake {ClientCount=2};
+            var board=WithNameExclusion();
+            var guard=new Guard(fake,ocr,s=>{},s=>{},CancellationToken.None,board);
+            var windows=fake.Clients();
+            var results=guard.Manual(false);
+            Check(fake.Active(1) && fake.Requests(1)==0 && fake.Confirmed(1)==0 &&
+                !results.ContainsKey(windows[0].Key),"exclusão por nome no primeiro comando coletivo");
+            Check(results.Count==1 && results[windows[1].Key]==Result.Done &&
+                fake.Requests(2)==1 && fake.Confirmed(2)==1 && !fake.Active(2),
+                "comando coletivo altera somente o personagem incluído");
+            Check(board.Events().Count==1 && board.Events()[0].Pid==2 &&
+                board.Players().Count==1 && board.Players()[0].Pid==2,
+                "personagem excluído fica fora da lista e do histórico");
+
+            var scan=new Fake {ClientCount=2,Root=Path.GetTempPath()};
+            var roster=WithNameExclusion();
+            var monitor=new Guard(scan,ocr,s=>{},s=>{},CancellationToken.None,roster);
+            monitor.Identify();
+            Check(roster.Players().Count==1 && roster.Players()[0].Pid==2 &&
+                !roster.Included(scan.Clients()[0]),"leitura inicial reconhece exclusão sem chave");
+            scan.died=true;
+            Check(!monitor.Probe(scan.Clients(),true,true) && roster.Events().Count==0 &&
+                scan.Active(1) && scan.Requests(1)==0 && scan.Requests(2)==0,
+                "morte do personagem excluído não dispara desativação");
+
+            var unreadable=new Fake {ClientCount=1,HideFirstName=true};
+            var safe=new Guard(unreadable,ocr,s=>{},s=>{},CancellationToken.None,WithNameExclusion());
+            safe.Manual(false);
+            Check(unreadable.FocusCount[1]>0 && unreadable.Active(1) &&
+                unreadable.Requests(1)==0 && unreadable.Confirmed(1)==0,
+                "com exclusões por nome, leitura ilegível impede o clique de PvP");
+
+            var off=new Fake {ClientCount=3};
+            var excluded=new Board(null,null,new RestartInfo(false,new List<PlayerRow>{
+                new PlayerRow {Name="TERCEIRO"}
+            }));
+            var enable=new Guard(off,ocr,s=>{},s=>{},CancellationToken.None,excluded);
+            var activation=enable.Manual(true);
+            Check(activation.Count==2 && !activation.ContainsKey(off.Clients()[2].Key) && !off.Active(3) &&
+                off.Requests(3)==0 && excluded.Events().Count==0,"ativação direta ignora nome salvo antes da leitura");
+            Check(excluded.Restore(excluded.Removed()[0]),"reincluir pelo nome reconhecido");
+            activation=enable.Manual(true);
+            Check(activation.Count==3 && off.Active(3) && off.Requests(3)==1,
+                "após reincluir, a ativação coletiva volta a incluir o personagem");
+        }
+
+        static void TestSelection(ScreenText ocr)
+        {
+            var fake=new Fake { ClientCount=3 };
+            var board=new Board();
+            var guard=new Guard(fake,ocr,s=>{},s=>{},CancellationToken.None,board);
+            var windows=fake.Clients();
+            string[] names={"ArrobaTodos","Segundo","Terceiro"};
+            foreach(var w in windows) board.Observe(w,names[w.Pid-1],fake.Active(w.Pid)?Ring.Red:Ring.Blue);
+            var selected=board.Players()[1];
+            var result=guard.Manual(false,selected);
+            Check(result.Count==1 && result[selected.Key]==Result.Done && fake.Confirmed(2)==1 &&
+                fake.FocusCount[1]==0 && fake.FocusCount[3]==0,"somente o segundo personagem");
+            var altered=board.Players()[1];
+            altered.Name="OutraConta";
+            Check(guard.Manual(true,altered)[selected.Key]==Result.Blocked && !fake.Active(2) &&
+                fake.Requests(2)==1,"não ativar ao trocar de personagem");
+            result=guard.Manual(true,selected);
+            Check(result.Count==1 && result[selected.Key]==Result.Done && fake.Confirmed(2)==2 &&
+                fake.Active(2) && fake.FocusCount[1]==0 && fake.FocusCount[3]==0,
+                "ativação individual apenas na conta inativa selecionada");
+            var wrong=board.Players()[0];
+            wrong.Name="OutraConta";
+            Check(guard.Manual(false,wrong)[wrong.Key]==Result.Blocked && fake.Requests(1)==0,"nome divergente");
+            Check(guard.Manual(false,new PlayerRow {Key="9/9",Name="Ausente"}).Count==0 &&
+                fake.Requests(1)==0,"alvo fechado não vira comando geral");
+            var first=board.Players()[0];
+            Check(board.Exclude(first),"retirar da lista");
+            int focus=fake.FocusCount[1];
+            board.Sync(windows);
+            board.Observe(windows[0],first.Name,Ring.Red);
+            board.Record(windows[0],first.Name,false,false,Result.Done,false);
+            Check(board.Players().Count==2 && board.Removed().Count==1,"retirada sobrevive à sincronização");
+            Check(guard.Manual(false,first).Count==0,"seleção retirada ignorada");
+            guard.Dispatch(windows,null);
+            Check(fake.FocusCount[1]==focus && fake.Requests(1)==0,"desligamento automático ignora retirado");
+            TimeSpan time=TimeSpan.Zero;
+            var timer=new Reactivation(()=>time);
+            timer.Configure(true,1);
+            Check(!guard.CheckReactivation(timer,null) && timer.CountingDown,"retirado não bloqueia a contagem");
+            time=TimeSpan.FromMinutes(1);
+            Check(guard.CheckReactivation(timer,null) && fake.Active(2) && fake.Active(3) &&
+                fake.FocusCount[1]==focus,"reativar somente incluídos");
+            guard.Manual(false);
+            Check(fake.Active(1) && fake.FocusCount[1]==focus,"comando geral respeita retirada");
+            Check(board.Restore(first) && !board.Restore(first),"reincluir uma vez");
+            var retry=new Fake { ClientCount=1,MissFirst=true,ReplaceButton=true };
+            var again=new Guard(retry,ocr,s=>{},s=>{},CancellationToken.None);
+            Check(again.Manual(false,first)[first.Key]==Result.Done && retry.Requests(1)==1 &&
+                retry.FocusCount[1]==2,"recuperar foco e reler botão pelo OCR antes do clique");
+            using(var stop=new CancellationTokenSource()) {
+                var watch=new Fake {ClientCount=3,Root=Path.GetTempPath()};
+                var active=new Guard(watch,ocr,s=>{},s=>{},stop.Token);
+                bool? command=false;
+                watch.OnTick=delegate { stop.Cancel(); };
+                active.Run(()=>command,delegate {command=null;},null,null,()=>selected);
+                Check(!command.HasValue && watch.Requests(2)==1 && watch.Requests(1)==0 && watch.Requests(3)==0,
+                    "fila do monitor preserva o alvo individual");
+            }
+        }
+
+        static void TestLoop(ScreenText ocr)
+        {
+            string root=Path.Combine(Path.GetTempPath(),"vigia-test-"+Guid.NewGuid().ToString("N"));
+            string dir=Path.Combine(root,"Logs"), file=Path.Combine(dir,"premium_client.txt");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(file,"");
+            try {
+                using(var stop=new CancellationTokenSource()) {
+                    var fake=new Fake { Root=root };
+                    var loop=new Guard(fake,ocr,s=>{},s=>{},stop.Token);
+                    int ticks=0;
+                    fake.OnTick=delegate {
+                        if(++ticks==1) {
+                            Check(fake.Requests(1)==0 && fake.Requests(2)==0,"nenhum pedido ao iniciar");
+                            fake.died=true;
+                            File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                                +"[Game][INFO] [sempre:passive_chamada] effect=39 geracao=88 estado=288 vida=0 tick=900\r\n");
+                        } else stop.Cancel();
+                    };
+                    loop.Run();
+                    Check(fake.Requests(1)==1 && fake.Confirmed(2)==1 && fake.Requests(3)==0 &&
+                        fake.Requests(4)==0,"ciclo automático com log compartilhado, quatro processos e cancelamento");
+                }
+                using(var stop=new CancellationTokenSource()) {
+                    var fake=new Fake { Root=root };
+                    var loop=new Guard(fake,ocr,s=>{},s=>{},stop.Token);
+                    int ticks=0, finished=0;
+                    bool? requested=null;
+                    fake.OnTick=delegate {
+                        if(++ticks==1) requested=true;
+                        else if(ticks==2) {
+                            Check(finished==1 && fake.Active(3),"ativar durante a proteção");
+                            requested=false;
+                        } else if(ticks==3) {
+                            Check(finished==2 && !fake.Active(1) && !fake.Active(2) && !fake.Active(3),
+                                "desativar durante a proteção");
+                            requested=true;
+                            fake.died=true;
+                            File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                                +"[Game][INFO] [sempre:passive_chamada] effect=39 geracao=89 estado=288 vida=0 tick=901\r\n");
+                        } else stop.Cancel();
+                    };
+                    loop.Run(()=>requested,delegate { requested=null; finished++; });
+                    Check(finished==3 && !requested.HasValue && !fake.Active(1) && !fake.Active(2) &&
+                        !fake.Active(3),"a morte confirmada cancela uma ativação ainda em espera");
+                }
+                using(var stop=new CancellationTokenSource()) {
+                    var fake=new Fake { Root=root,ClientCount=3 };
+                    var board=new Board();
+                    var loop=new Guard(fake,ocr,s=>{},s=>{},stop.Token,board);
+                    var time=TimeSpan.Zero;
+                    var timer=new Reactivation(()=>time);
+                    timer.Configure(true,30);
+                    bool? requested=null;
+                    int ticks=0;
+                    fake.OnTick=delegate {
+                        switch(++ticks) {
+                            case 1: requested=false; break;
+                            case 2: Check(!fake.Active(1) && !fake.Active(2) && !fake.Active(3),
+                                "inativos antes do timer"); break;
+                            case 3: time=TimeSpan.FromSeconds(1799); break;
+                            case 4: Check(fake.Requests(3)==0 && timer.Status.EndsWith("00:00:01"),
+                                "sem ativar no penúltimo segundo"); time=TimeSpan.FromMinutes(30); break;
+                            case 5: Check(fake.Active(1) && fake.Active(2) && fake.Active(3),
+                                "reativar três personagens"); break;
+                            default: stop.Cancel(); break;
+                        }
+                    };
+                    loop.Run(()=>requested,delegate { requested=null; },null,timer);
+                    Check(board.Events().Count(e=>e.Origin=="Temporizador" && e.Enable && e.Outcome=="Confirmado")==3,
+                        "registrar uma ativação temporizada por conta");
+                    Check(fake.Requests(1)==2 && fake.Requests(2)==2 && fake.Requests(3)==1,
+                        "não repetir reativação");
+                }
+            } finally {
+                File.Delete(file);
+                Directory.Delete(dir);
+                Directory.Delete(root);
+            }
+        }
+
+        [MTAThread] static int Main(string[] args)
+        {
+            try {
+                string sample=args.Length>0 ? args[0] : @"assets\panel.png";
+                digitFont=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sample)),
+                    "fonts","PlusJakartaSans-ExtraBold.ttf");
+                TestEvidence();
+                var ocr=new ScreenText();
+                var fake=new Fake();
+                var guard=new Guard(fake,ocr,Console.WriteLine,s=>{},CancellationToken.None);
+                var windows=fake.Clients();
+                using(var b=fake.Grab(windows[0],false))
+                    Check(Reading.ColorOf(b,Vision.FindHud(b))==Ring.Red,"anel ativo");
+                using(var b=fake.Grab(windows[2],false))
+                    Check(Reading.ColorOf(b,Vision.FindHud(b))==Ring.Blue,"anel inativo");
+                Check(!guard.Probe(windows,false,false),"cadastro");
+                Check(!guard.Probe(windows,true,true),"vida zero, sem PvP");
+                fake.died=true;
+                var file=Path.Combine(Path.GetTempPath(),"vigia-log-"+Guid.NewGuid().ToString("N")+".txt");
+                try {
+                    File.WriteAllText(file,"");
+                    var watcher=new DeathLog(file);
+                    File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                        +"[Game][INFO] [sempre:passive_chamada] effect=39 geracao=30 estado=288 vida=0 tick=101\r\n");
+                    Check(watcher.Poll(DateTime.Now) && guard.Probe(windows,true,true),"log novo e morte no primeiro cliente");
+                    Check(!watcher.Poll(DateTime.Now),"log já usado");
+                } finally { File.Delete(file); }
+                var results=guard.Dispatch(windows,null);
+                Check(results.Count==4 && results[windows[0].Key]==Result.Done,"desativação direta");
+                Check(results[windows[1].Key]==Result.Done && fake.Confirmed(2)==1,"pedido seguido de diálogo");
+                Check(results[windows[2].Key]==Result.Inactive && fake.Requests(3)==0,"inativo preservado");
+                Check(results[windows[3].Key]==Result.Blocked && fake.Requests(4)==0,"perda de foco");
+                guard.Dispatch(windows,results);
+                Check(fake.Requests(1)==1 && fake.Requests(2)==1,"sem repetir pedidos");
+                var second=new Fake();
+                var visual=new Guard(second,ocr,Console.WriteLine,s=>{},CancellationToken.None);
+                var firstOnly=windows.Take(1).ToList();
+                Check(!visual.Probe(firstOnly,false,false),"início sem eventos");
+                second.died=true;
+                Check(visual.Probe(firstOnly,true,false,firstOnly[0].Key,"RIVAL>ARROBATODOS"),
+                    "aviso visto antes de mudar o foco e contador novo");
+                Check(!visual.Probe(firstOnly,true,true),"o mesmo contador não gera dois pedidos");
+                using(var stopped=new CancellationTokenSource()) {
+                    stopped.Cancel();
+                    var paused=new Guard(second,ocr,Console.WriteLine,s=>{},stopped.Token);
+                    bool canceled=false;
+                    try { paused.Dispatch(windows,null); }
+                    catch(OperationCanceledException) { canceled=true; }
+                    Check(canceled && second.Requests(1)==0,"interromper antes do clique");
+                }
+                TestManual(ocr);
+                TestSavedExclusion(ocr);
+                TestSelection(ocr);
+                TestLoop(ocr);
+                var delayed=new Fake { Root=Path.GetTempPath(), MissFirst=true };
+                var panelState=new Board();
+                var scan=new Guard(delayed,ocr,s=>{},s=>{},CancellationToken.None,panelState);
+                scan.Identify();
+                Check(delayed.FocusCount[1]==2 && delayed.FocusCount[2]==1 && delayed.FocusCount[3]==1,
+                    "repetir somente janelas incompletas");
+                Check(panelState.Players().Count==4 && panelState.Players()[0].Name=="ArrobaTodos" &&
+                    panelState.Players()[0].Mode==Ring.Red && panelState.Players()[2].Mode==Ring.Blue &&
+                    panelState.Players()[3].Mode==Ring.Unknown,"identificação após falha inicial e janela sem foco");
+                Check(panelState.Events().Count==0 && delayed.Requests(1)==0 && delayed.Requests(3)==0,
+                    "ler personagens não solicita alterações");
+                Console.WriteLine("{0} testes de integração OK.",passed); return 0;
+            } catch(Exception e) { Console.WriteLine(e); return 1; }
+        }
+    }
+}

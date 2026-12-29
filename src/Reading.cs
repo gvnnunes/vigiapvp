@@ -1,0 +1,285 @@
+using System;
+using System.Text;
+using System.Drawing;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace Vigia
+{
+    internal enum Ring { Unknown, Red, Blue }
+    internal sealed class PanelInfo
+    {
+        public string Name="";
+        public int? Deaths;
+        public Rectangle Enable, Disable;
+        public bool Inactive, Queued, InCombat;
+        // Evidência só para exibição. Não autoriza cliques nem confirmação de pedidos.
+        public Ring Display;
+    }
+
+    internal sealed class Reading
+    {
+        readonly ScreenText ocr;
+        public Reading(ScreenText engine) { ocr=engine; }
+        public static Point Center(Rectangle r) { return new Point(r.X+r.Width/2,r.Y+r.Height/2); }
+        public static Rectangle Inside(Rectangle p,int x,int y,int width,int height)
+        {
+            double s=p.Width/360.0;
+            return new Rectangle(p.Left+(int)Math.Round(x*s),p.Top+(int)Math.Round(y*s),
+                (int)Math.Round(width*s),(int)Math.Round(height*s));
+        }
+        public static bool SameContent(Bitmap old, Rectangle r, Bitmap recent)
+        {
+            if(r.Width<4 || r.Height<4 || recent.Size!=r.Size) return false;
+            int changed=0, n=0;
+            for (int y=0;y<r.Height;y++)
+            for (int x=0;x<r.Width;x+=2) {
+                Color a=old.GetPixel(x+r.X,y+r.Y), b=recent.GetPixel(x,y);
+                if (Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B)>105) changed++;
+                n++;
+            }
+            return changed*6<n;
+        }
+        public static Ring ColorOf(Bitmap b,Rectangle hud)
+        {
+            if(hud.IsEmpty || !new Rectangle(Point.Empty,b.Size).Contains(hud)) return Ring.Unknown;
+            Point middle=Center(hud);
+            int red=0,blue=0;
+            for(int x=hud.Left;x<hud.Right;x++)
+            for(int y=hud.Top;y<hud.Bottom;y++) {
+                double d=Math.Sqrt(Math.Pow(x-middle.X+.5,2)+Math.Pow(y-middle.Y+.5,2))/hud.Width;
+                if(d<.41 || d>.51) continue;
+                Color c=b.GetPixel(x,y);
+                if(c.R>105 && c.R-c.B>35 && c.R-c.G>35) red++;
+                if(c.B>110 && c.B-c.R>28 && c.G>c.R+10) blue++;
+            }
+            double threshold=hud.Width*hud.Width*.025;
+            if(red>threshold && red>blue*2) return Ring.Red;
+            if(blue>threshold && blue>red*2) return Ring.Blue;
+            return Ring.Unknown;
+        }
+        public static Ring Resolve(Ring hud,PanelInfo info)
+        {
+            if(info==null) return hud;
+            if(info.InCombat || !info.Disable.IsEmpty) return Ring.Red;
+            if(info.Inactive || !info.Enable.IsEmpty) return Ring.Blue;
+            return info.Display==Ring.Unknown ? hud : info.Display;
+        }
+        internal static string Words(string input)
+        {
+            string n=input.Normalize(NormalizationForm.FormD).ToLowerInvariant();
+            var sb=new StringBuilder();
+            foreach(char c in n)
+                if (CharUnicodeInfo.GetUnicodeCategory(c)!=UnicodeCategory.NonSpacingMark)
+                    sb.Append(char.IsLetterOrDigit(c)?c:' ');
+            return Regex.Replace(sb.ToString(),@"\s+"," ").Trim();
+        }
+        internal static bool ValidName(string name)
+        {
+            return !String.IsNullOrEmpty(name) && Regex.IsMatch(name,@"\A[\p{L}\p{N}_-]{2,25}\z");
+        }
+        static string GetName(IEnumerable<TextLine> lines,Rectangle p)
+        {
+            Rectangle box=Inside(p,118,80,222,22);
+            var parts=lines.SelectMany(l=>l.Words)
+                .Where(w=>box.Contains(Center(w.Bounds))).OrderBy(w=>w.Bounds.X).ToList();
+            if(parts.Count==0 || parts[0].Bounds.Left>=p.X+p.Width*.46) return "";
+            // Nomes com letras de caixa alternada às vezes viram dois fragmentos de OCR.
+            for(int i=1;i<parts.Count;i++) {
+                Rectangle a=parts[i-1].Bounds, b=parts[i].Bounds;
+                if(b.Left-a.Right>p.Width*.018 || Math.Abs(Center(a).Y-Center(b).Y)>p.Width*.012)
+                    return "";
+            }
+            string value=String.Concat(parts.Select(w=>w.Text));
+            return ValidName(value) ? value : "";
+        }
+        string ReadName(Bitmap frame, Rectangle p,List<TextLine> lines)
+        {
+            string value=GetName(lines,p);
+            if(value.Length>0) return value;
+            Rectangle strip=Inside(p,116,78,230,26);
+            foreach(bool contrast in new[]{false,true}) {
+                double zoom=(contrast?1800.0:1260.0)/p.Width;
+                value=GetName(ocr.Read(frame,strip,zoom,contrast),p);
+                if(value.Length>0) return value;
+            }
+            return "";
+        }
+        static string TextIn(IEnumerable<TextLine> lines,Rectangle area)
+        {
+            var parts=lines.SelectMany(l=>l.Words).Where(w=>area.Contains(Center(w.Bounds)))
+                .OrderBy(w=>w.Bounds.Left).Select(w=>w.Text);
+            return Words(String.Join(" ",parts)).Replace(" ","");
+        }
+        static Ring Badge(string text)
+        {
+            // "inativo" contém "ativo". O sufixo inteiro deve concordar com o selo.
+            if(text.EndsWith("modopvpinativo",StringComparison.Ordinal)) return Ring.Blue;
+            if(text.EndsWith("modopvpativo",StringComparison.Ordinal)) return Ring.Red;
+            return Ring.Unknown;
+        }
+        Ring DisplayState(Bitmap frame,Rectangle p,List<TextLine> lines)
+        {
+            Rectangle seal=Inside(p,119,142,196,27);
+            Ring state=Badge(TextIn(lines,seal));
+            if(state!=Ring.Unknown) return state;
+            // As letras vermelhas no selo sobre fundo escuro podem sumir na leitura geral.
+            foreach(bool contrast in new[]{true,false}) {
+                var crop=ocr.Read(frame,seal,(contrast?1800.0:1440.0)/p.Width,contrast);
+                state=Badge(TextIn(crop,seal));
+                if(state!=Ring.Unknown) return state;
+            }
+            string label=TextIn(lines,Inside(p,18,382,324,36));
+            if(Regex.IsMatch(label,@"^[ocqi0]?desativarmodopvp$")) return Ring.Red;
+            if(Regex.IsMatch(label,@"^[ocqi0]?ativarmodopvp$")) return Ring.Blue;
+            return Ring.Unknown;
+        }
+        public PanelInfo Panel(Bitmap frame, Rectangle p)
+        {
+            var info=new PanelInfo();
+            if (p.IsEmpty || !new Rectangle(Point.Empty,frame.Size).Contains(p)) return info;
+            var lines=ocr.Read(frame,p,1080.0/p.Width,false);
+            info.Name=ReadName(frame,p,lines);
+            int? count=Counter.Read(frame,p);
+            Rectangle digits=Inside(p,234,206,88,25);
+            int? fromOcr=null;
+            foreach(TextLine l in lines) foreach(TextLine word in l.Words) {
+                int n;
+                if(digits.Contains(Center(word.Bounds)) && word.Bounds.Left<p.X+p.Width*.70 &&
+                    Int32.TryParse(word.Text,NumberStyles.None,CultureInfo.InvariantCulture,out n) && n<=9999)
+                    fromOcr=n;
+            }
+            if (!count.HasValue && !fromOcr.HasValue) {
+                foreach (var l in ocr.Read(frame,digits,4,true)) {
+                    int n;
+                    if(Int32.TryParse(l.Text.Trim(), NumberStyles.None,CultureInfo.InvariantCulture,out n)
+                        && n<=9999) fromOcr=n;
+                }
+            }
+            if (!count.HasValue || !fromOcr.HasValue || count==fromOcr)
+                info.Deaths=count ?? fromOcr;
+            foreach(var l in lines) {
+                string label=Words(l.Text);
+                if(l.Bounds.Top<p.Y+p.Height*.78) continue;
+                if (label.Contains("desliga ao sair de combate") || label.Contains("aguardando o servidor")
+                    || label.Contains("pedido guardado") || label.Contains("pedido enviado")) info.Queued=true;
+                if (label.Contains("em combate pvp") || label.Contains("pode desligar em")
+                    || Regex.IsMatch(label,@"\bdesativar em \d")) info.InCombat=true;
+            }
+            // Um pedido já guardado pelo servidor não precisa de um segundo clique.
+            info.InCombat=!info.Queued && (info.InCombat || Vision.InCombat(frame,p));
+            if(info.InCombat) return info;
+            if(!info.Queued) {
+                info.Disable=Vision.FindDisable(frame,p);
+                if(info.Disable.IsEmpty) {
+                    ReadButton(frame,p,lines,info);
+                    info.Inactive=!info.Enable.IsEmpty;
+                }
+            }
+            if(info.Enable.IsEmpty && info.Disable.IsEmpty)
+                info.Display=DisplayState(frame,p,lines);
+            return info;
+        }
+
+        // O ícone de energia pode ser lido como uma única letra. A palavra "Ativar"
+        // precisa iniciar o rótulo inteiro, nunca ser o fim de "Desativar".
+        static int ReadAction(IEnumerable<TextLine> lines,Rectangle p,out bool hasPrefix)
+        {
+            Rectangle band=Inside(p,18,382,324,36);
+            Rectangle middle=Inside(p,158,390,48,22);
+            var text=lines.Where(l=>band.Contains(Center(l.Bounds)))
+                          .OrderBy(l=>l.Bounds.Left).ToList();
+            string label=Words(String.Join(" ",text.Select(l=>l.Text)));
+            hasPrefix=label.Replace(" ","").Contains("desativar");
+            if(!text.Any(l=>middle.Contains(Center(l.Bounds)))) return 0;
+            if(Regex.IsMatch(label,@"^(?:[ocqi0] )?desativar ?modo ?pvp$")) return -1;
+            return Regex.IsMatch(label,@"^(?:[ocqi0] )?ativar ?modo ?pvp$")?1:0;
+        }
+        void ReadButton(Bitmap frame,Rectangle p,List<TextLine> panelLines,PanelInfo info)
+        {
+            Rectangle band=Inside(p,18,382,324,36);
+            int on=0,off=0;
+            bool allowEnable=false;
+            bool anyPrefix=false;
+            // Na falta do modelo visual, exigir duas leituras concordantes de
+            // "Desativar Modo PvP", centradas, sem dígitos nem comando oposto.
+            for(int i=0;i<4;i++) {
+                var lines=i==0?panelLines:ocr.Read(frame,band,(i==3?1980.0:1440.0)/p.Width,i==2);
+                bool prefix;
+                int action=ReadAction(lines,p,out prefix);
+                anyPrefix|=prefix;
+                if(action>0) on++;
+                if(action<0) off++;
+                if(i==2) allowEnable=on>0;
+                if(i==2 && (on>0 || off>=2)) break;
+            }
+            Rectangle button=Inside(p,12,380,336,40);
+            if(off>=2 && on==0) info.Disable=button;
+            else if(allowEnable && !anyPrefix) info.Enable=button;
+        }
+
+        // Um nome no grupo, um abate do próprio personagem ou uma frase no chat não são uma morte.
+        static readonly Regex Kill = new Regex(
+            @"^\s*(?:(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?)\s*)?(?:\[?pvp\]?\s*[>•\-]?\s*)?([\p{L}\p{N}_-]{2,25})\s+derrotou\s+([\p{L}\p{N}_-]{2,25})\s*[!.]?\s*$",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        public static string Notice(string line)
+        {
+            Match m=Kill.Match(line);
+            return m.Success ? (m.Groups[1].Value+">"+m.Groups[2].Value).ToUpperInvariant() : null;
+        }
+        public HashSet<string> Notices(Bitmap frame, bool thorough)
+        {
+            var seen=new HashSet<string>();
+            int w=frame.Width,h=frame.Height;
+            // Chat centralizado à esquerda das poções, alertas sobre o HUD e no topo.
+            var areas=new List<Rectangle> {
+                new Rectangle(Math.Max(0,w/2-445),h-315,430,300),
+                new Rectangle(w/2-380,0,760,225)
+            };
+            if(thorough) {
+                areas.Add(new Rectangle(Math.Max(0,w-610),0,610,Math.Min(560,h)));
+                areas.Add(new Rectangle(0,Math.Max(0,h-385),Math.Min(550,w),385));
+            }
+            foreach(Rectangle box in areas) {
+                foreach(var line in ocr.Read(frame,box,2.4,false)) {
+                    string entry=Notice(line.Text);
+                    if(entry!=null) seen.Add(entry);
+                }
+            }
+            return seen;
+        }
+
+        public static Rectangle Confirmation(List<TextLine> lines, Size size, bool enable=false)
+        {
+            string expected=enable?@"^deseja ativar (?:o )?modo pvp$":@"^deseja desativar (?:o )?modo pvp$";
+            foreach (var line in lines) {
+                string question=Words(line.Text);
+                if(!Regex.IsMatch(question,expected)) continue;
+                Point p=Center(line.Bounds);
+                if (Math.Abs(p.X-size.Width/2)>Math.Min(265,size.Width*.32)
+                    || Math.Abs(p.Y-size.Height/2)>Math.Min(190,size.Height*.32)) continue;
+                var choices=lines.SelectMany(l=>l.Words).Where(z=>
+                    z.Bounds.Top>=line.Bounds.Bottom-2 && z.Bounds.Top-line.Bounds.Bottom<155 &&
+                    Math.Abs(Center(z.Bounds).X-p.X)<210).ToList();
+                var yes=choices.Where(z=>Regex.IsMatch(Words(z.Text),@"^(sim|confirmar|ok|yes)$")).ToList();
+                if (yes.Count!=1) continue;
+                var confirm=yes[0].Bounds;
+                if (choices.Any(z=>Regex.IsMatch(Words(z.Text),@"^(nao|cancelar|no)$") &&
+                    Math.Abs(Center(z.Bounds).Y-Center(confirm).Y)<15 &&
+                    Math.Abs(Center(z.Bounds).X-Center(confirm).X)>30)) return confirm;
+            }
+            return Rectangle.Empty;
+        }
+        public Rectangle FindYes(Bitmap frame,bool enable=false)
+        {
+            var area=new Rectangle(frame.Width/2-375,frame.Height/2-240,750,480);
+            foreach(bool contrast in new[]{false,true}) {
+                var candidate=Confirmation(ocr.Read(frame,area,2.5,contrast),frame.Size,enable);
+                if(!candidate.IsEmpty) return candidate;
+            }
+            return Rectangle.Empty;
+        }
+    }
+}
