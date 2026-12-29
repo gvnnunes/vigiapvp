@@ -45,7 +45,7 @@ namespace Vigia
                         updates.ShowInstalled(AppUpdate.Current,delegate(string oldVersion,string newVersion,string notes) {
                             using(var dialog=new UpdateForm(oldVersion,newVersion,notes)) dialog.ShowDialog();
                         });
-                        using(var form=new MainForm(previous,profile,license,updates)) {
+                        using(var form=new MainForm(previous,profile,license,updates,opening:error==null)) {
                             Application.Run(form);
                             next=form.NextSession;
                             error=form.LicenseError;
@@ -72,7 +72,7 @@ namespace Vigia
 
     internal sealed class MainForm:Form
     {
-        enum Work { Startup, Diagnose, Identify, Protect, EnableAll, DisableAll }
+        enum Work { Diagnose, Identify, Protect, EnableAll, DisableAll }
         static readonly Color Bg=Color.FromArgb(13,21,32), Slate=Color.FromArgb(29,43,62);
         static readonly Color Ink=Color.FromArgb(234,241,250), Dim=Color.FromArgb(167,187,208);
         static readonly Color Mint=Color.FromArgb(95,226,195), Amber=Color.FromArgb(255,204,121);
@@ -109,7 +109,7 @@ namespace Vigia
         ReleaseInfo available;
         Version offered;
         DateTime nextUpdate,clearUpdateStatus;
-        bool checkingUpdate,manualCheck,showingUpdate,awaitingRestartChoice;
+        bool checkingUpdate,manualCheck,showingUpdate,awaitingReadingChoice;
         Task<bool> licenseCheck;
         CancellationTokenSource cancel;
         Task worker,passive;
@@ -125,7 +125,8 @@ namespace Vigia
 
         internal RestartInfo NextSession { get; private set; }
         internal string LicenseError { get; private set; }
-        internal MainForm(RestartInfo previous,string profile,LicenseSession license=null,AppUpdate updates=null)
+        internal MainForm(RestartInfo previous,string profile,LicenseSession license=null,AppUpdate updates=null,
+            bool opening=true)
         {
             SuspendLayout();
             this.license=license;
@@ -252,18 +253,20 @@ namespace Vigia
                     closing=true; e.Cancel=true; Stop();
                 }
             };
-            awaitingRestartChoice=previous!=null;
             pulse.Interval=85;
             pulse.Tick+=delegate { TickUi(); };
-            pulse.Start();
             Shown+=delegate {
+                pulse.Start();
                 UpdateBanner();
-                var job=InitialWork(previous,ConfirmReading);
-                awaitingRestartChoice=false;
-                if(IsDisposed || closing || license==null || !license.Active) return;
+                if(license==null || !license.Active) return;
+                awaitingReadingChoice=opening;
+                var job=InitialWork(previous,opening,ConfirmReading);
+                awaitingReadingChoice=false;
+                if(IsDisposed || closing || !license.Active) return;
                 if(!job.HasValue) {
                     message="Bot desligado. Use Ler personagens quando quiser.";
-                    Tell("Leitura adiada ao reiniciar. A proteção está desligada.");
+                    Tell(opening?"Leitura adiada. A proteção está desligada.":
+                        "Licença revalidada. A proteção está desligada.");
                     return;
                 }
                 // O monitor consome a leitura na primeira rodada e reutiliza os resultados.
@@ -272,15 +275,15 @@ namespace Vigia
             };
             ResumeLayout(false);
         }
-        static Work? InitialWork(RestartInfo previous,Func<bool,bool> confirm)
+        static Work? InitialWork(RestartInfo previous,bool opening,Func<bool,bool> confirm)
         {
-            if(previous==null) return Work.Startup;
-            if(!confirm(previous.Monitor)) return null;
-            return previous.Monitor?Work.Protect:Work.Identify;
+            bool resume=previous!=null && previous.Monitor;
+            if(!opening || !confirm(resume)) return null;
+            return resume?Work.Protect:Work.Identify;
         }
         bool ConfirmReading(bool resume)
         {
-            using(var prompt=new RestartPrompt(resume))
+            using(var prompt=new ReadingPrompt(resume))
                 return prompt.ShowDialog(this)==DialogResult.OK;
         }
         void SetupHeaderTips()
@@ -370,7 +373,7 @@ namespace Vigia
                 StartUpdateCheck(false);
                 return;
             }
-            if(available==null || awaitingRestartChoice || !Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
+            if(available==null || awaitingReadingChoice || !Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
                 (worker!=null && (!monitoring || !running || Volatile.Read(ref requested)!=0))) return;
             var release=available;
             available=null;
@@ -537,7 +540,7 @@ namespace Vigia
                         guard.Identify();
                         message="Leitura concluída. A proteção automática está desligada.";
                     } else {
-                        guard.Diagnose(job==Work.Diagnose);
+                        guard.Diagnose(true);
                         message="Ligue o bot para monitorar mortes ou use Ler personagens.";
                     }
                 } catch(OperationCanceledException) { message="Operação interrompida. A proteção está desligada."; Tell(message); }
@@ -635,7 +638,7 @@ namespace Vigia
                     licenseCheck=license.Refresh();
             }
             // As consultas continuam enquanto a pergunta está aberta, sem inspecionar o jogo.
-            if(awaitingRestartChoice) { OfferUpdate(); return; }
+            if(awaitingReadingChoice) { OfferUpdate(); return; }
             if(restoreSignal.WaitOne(0)) tray.Restore();
             if(worker!=null && Desktop.GetAsyncKeyState(0x77)<0) Stop();
             string s;

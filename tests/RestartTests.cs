@@ -28,25 +28,26 @@ namespace Vigia
             Check(read.Contains("nomes") && read.Contains("mouse") && identify.AccessibleDescription==read,
                 "dica acessível de Ler personagens");
         }
-        static void CheckChoice(RestartInfo previous,bool answer,string expected)
+        static void CheckChoice(RestartInfo previous,bool answer,string expected,bool opening=true)
         {
             int asked=0;
             Func<bool,bool> confirm=resume=>{
                 asked++;
-                Check(previous!=null && resume==previous.Monitor,"explicar se a leitura retoma a proteção");
+                Check(resume==(previous!=null && previous.Monitor),"explicar se a leitura retoma a proteção");
                 return answer;
             };
             var result=typeof(MainForm).GetMethod("InitialWork",BindingFlags.NonPublic|BindingFlags.Static)
-                .Invoke(null,new object[]{previous,confirm});
-            Check(asked==(previous==null?0:1),"perguntar uma única vez e só no reinício");
+                .Invoke(null,new object[]{previous,opening,confirm});
+            Check(asked==(opening?1:0),"perguntar uma vez ao abrir ou reiniciar e nunca ao revalidar");
             Check((result==null?null:result.ToString())==expected,"ação inicial "+(expected??"sem leitura"));
         }
         static void CheckDialog(bool resume)
         {
-            using(var prompt=new RestartPrompt(resume)) {
+            using(var prompt=new ReadingPrompt(resume)) {
                 var read=(Button)prompt.AcceptButton;
                 var later=(Button)prompt.CancelButton;
                 Check(prompt.DialogResult==DialogResult.None,"esperar confirmação");
+                Check(prompt.Text.Contains("Leitura de personagens"),"título para abertura e reinício");
                 Check(read.DialogResult==DialogResult.OK &&
                     read.Text==(resume?"Ler e retomar a proteção":"Ler personagens"),"confirmação explícita");
                 Check(later.DialogResult==DialogResult.Cancel && later.Text=="Agora não",
@@ -101,7 +102,9 @@ namespace Vigia
                     saved.Removed[0].Key==null,"nome salvo com jogo fechado");
                 CheckDialog(false);
                 CheckDialog(true);
-                CheckChoice(null,true,"Startup");
+                CheckChoice(null,true,"Identify");
+                CheckChoice(null,false,null);
+                CheckChoice(null,true,null,opening:false);
                 var paused=Simulate(false);
                 CheckChoice(paused,false,null);
                 CheckChoice(paused,true,"Identify");
@@ -114,7 +117,7 @@ namespace Vigia
                 using(var process=Process.Start(start)) {
                     Check(process.WaitForExit(10000) && process.ExitCode==0,"nova instância de teste");
                 }
-                Console.WriteLine("Restart: confirmação, leitura opcional, retomada, cancelamento e exclusões OK.");
+                Console.WriteLine("Abertura, reinício, leitura opcional, revalidação e exclusões OK.");
                 return 0;
             } catch(Exception e) { Console.WriteLine(e); return 1; }
         }

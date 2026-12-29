@@ -4,15 +4,15 @@ using System.Windows.Forms;
 
 namespace Vigia
 {
-    internal sealed class RestartPrompt : Form
+    internal sealed class ReadingPrompt : Form
     {
         static readonly Color Bg=Color.FromArgb(13,21,32), Ink=Color.FromArgb(234,241,250);
         static readonly Color Mint=Color.FromArgb(95,226,195), Dim=Color.FromArgb(167,187,208);
 
-        internal RestartPrompt(bool resume)
+        internal ReadingPrompt(bool resume)
         {
             SuspendLayout();
-            Text="Vigia PvP • Reinício";
+            Text="Vigia PvP • Leitura de personagens";
             StartPosition=FormStartPosition.CenterParent;
             FormBorderStyle=FormBorderStyle.FixedDialog;
             MaximizeBox=MinimizeBox=ShowInTaskbar=false;
@@ -22,7 +22,7 @@ namespace Vigia
             BackColor=Bg;
             Font=new Font("Segoe UI",10f);
 
-            var icon=new Icon(typeof(RestartPrompt),"vigia.ico");
+            var icon=new Icon(typeof(ReadingPrompt),"vigia.ico");
             Icon=icon;
             Bitmap image;
             using(var large=new Icon(icon,64,64)) image=large.ToBitmap();

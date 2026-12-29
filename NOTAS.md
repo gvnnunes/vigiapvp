@@ -1,3 +1,3 @@
-- O Vigia verifica se há atualizações ao abrir e a cada 5 minutos.
-- Ao reiniciar, o Vigia pergunta se você quer ler os personagens antes de alternar as janelas do jogo.
-- Se o bot estava ligado, confirme a leitura para retomar a proteção. Se escolher “Agora não”, o bot ficará desligado.
+- Ao abrir o Vigia, você também pode escolher se quer ler os personagens.
+- Na abertura normal, a leitura identifica os personagens e confere o PvP sem ligar o bot.
+- Se escolher “Agora não”, você pode usar “Ler personagens” mais tarde.
