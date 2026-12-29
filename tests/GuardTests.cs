@@ -247,6 +247,28 @@ namespace Vigia
                 "após reincluir, a ativação coletiva volta a incluir o personagem");
         }
 
+        static void TestRestartReading(ScreenText ocr)
+        {
+            var fake=new Fake {ClientCount=2,Root=Path.GetTempPath()};
+            var windows=fake.Clients();
+            var board=new Board(null,null,new RestartInfo(true,new List<PlayerRow> {
+                new PlayerRow {Name="Outro",Key=windows[0].Key,Pid=1},
+                new PlayerRow {Key=windows[1].Key,Pid=2}
+            }));
+            using(var stop=new CancellationTokenSource()) {
+                var monitor=new Guard(fake,ocr,s=>{},s=>{},stop.Token,board);
+                int rounds=0;
+                bool read=true;
+                fake.OnTick=delegate { if(++rounds>=2) stop.Cancel(); };
+                monitor.Run(identify:delegate { bool pending=read; read=false; return pending; });
+                Check(!read && fake.FocusCount[1]==1 && fake.FocusCount[2]==0,
+                    "reiniciar com uma leitura sem focar janela excluída sem nome");
+                Check(board.Players().Single().Name=="ArrobaTodos" && board.ExcludedName("Outro") &&
+                    fake.Requests(1)==0 && fake.Requests(2)==0,
+                    "reconhecer a troca de personagem sem alterar o PvP nem perder exclusões");
+            }
+        }
+
         static void TestSelection(ScreenText ocr)
         {
             var fake=new Fake { ClientCount=3 };
@@ -440,6 +462,7 @@ namespace Vigia
                 }
                 TestManual(ocr);
                 TestSavedExclusion(ocr);
+                TestRestartReading(ocr);
                 TestSelection(ocr);
                 TestLoop(ocr);
                 var delayed=new Fake { Root=Path.GetTempPath(), MissFirst=true };

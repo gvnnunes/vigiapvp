@@ -21,12 +21,37 @@ namespace Vigia
             var restart=(Button)type.GetField("restart",Private).GetValue(form);
             var identify=(Button)type.GetField("identify",Private).GetValue(form);
             string help=tips.GetToolTip(restart).Replace('\n',' ');
-            Check(help.Contains("configurações") && help.Contains("ligado ou desligado") &&
+            Check(help.Contains("configurações") && help.Contains("ler os personagens") && help.Contains("fica desligado") &&
                 help.Contains("reativar o PvP") && help.Contains("do zero") &&
                 restart.AccessibleDescription==help,"dica acessível de Reiniciar");
             string read=tips.GetToolTip(identify).Replace('\n',' ');
             Check(read.Contains("nomes") && read.Contains("mouse") && identify.AccessibleDescription==read,
                 "dica acessível de Ler personagens");
+        }
+        static void CheckChoice(RestartInfo previous,bool answer,string expected)
+        {
+            int asked=0;
+            Func<bool,bool> confirm=resume=>{
+                asked++;
+                Check(previous!=null && resume==previous.Monitor,"explicar se a leitura retoma a proteção");
+                return answer;
+            };
+            var result=typeof(MainForm).GetMethod("InitialWork",BindingFlags.NonPublic|BindingFlags.Static)
+                .Invoke(null,new object[]{previous,confirm});
+            Check(asked==(previous==null?0:1),"perguntar uma única vez e só no reinício");
+            Check((result==null?null:result.ToString())==expected,"ação inicial "+(expected??"sem leitura"));
+        }
+        static void CheckDialog(bool resume)
+        {
+            using(var prompt=new RestartPrompt(resume)) {
+                var read=(Button)prompt.AcceptButton;
+                var later=(Button)prompt.CancelButton;
+                Check(prompt.DialogResult==DialogResult.None,"esperar confirmação");
+                Check(read.DialogResult==DialogResult.OK &&
+                    read.Text==(resume?"Ler e retomar a proteção":"Ler personagens"),"confirmação explícita");
+                Check(later.DialogResult==DialogResult.Cancel && later.Text=="Agora não",
+                    "adiar por botão ou Esc");
+            }
         }
         static RestartInfo Simulate(bool active)
         {
@@ -74,15 +99,22 @@ namespace Vigia
                 var saved=RestartInfo.Parse("0\nNome\tLince");
                 Check(saved!=null && saved.Removed.Count==1 && saved.Removed[0].Name=="Lince" &&
                     saved.Removed[0].Key==null,"nome salvo com jogo fechado");
-                Simulate(false);
+                CheckDialog(false);
+                CheckDialog(true);
+                CheckChoice(null,true,"Startup");
+                var paused=Simulate(false);
+                CheckChoice(paused,false,null);
+                CheckChoice(paused,true,"Identify");
                 var state=Simulate(true);
+                CheckChoice(state,false,null);
+                CheckChoice(state,true,"Protect");
                 var start=state.StartInfo(Assembly.GetExecutingAssembly().Location);
                 start.Arguments="--child";
                 start.CreateNoWindow=true;
                 using(var process=Process.Start(start)) {
                     Check(process.WaitForExit(10000) && process.ExitCode==0,"nova instância de teste");
                 }
-                Console.WriteLine("Restart: reinício isolado, cancelamento e exclusões OK.");
+                Console.WriteLine("Restart: confirmação, leitura opcional, retomada, cancelamento e exclusões OK.");
                 return 0;
             } catch(Exception e) { Console.WriteLine(e); return 1; }
         }

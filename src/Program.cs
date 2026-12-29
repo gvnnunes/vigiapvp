@@ -109,7 +109,7 @@ namespace Vigia
         ReleaseInfo available;
         Version offered;
         DateTime nextUpdate,clearUpdateStatus;
-        bool checkingUpdate,manualCheck,showingUpdate;
+        bool checkingUpdate,manualCheck,showingUpdate,awaitingRestartChoice;
         Task<bool> licenseCheck;
         CancellationTokenSource cancel;
         Task worker,passive;
@@ -118,6 +118,8 @@ namespace Vigia
         volatile bool running;
         bool closing,monitoring;
         int requested,boardVersion=-1,entriesVersion=-1,session;
+        const int ReadCommand=2;
+        const int UpdateMinutes=5;
         const AnchorStyles RightTop=AnchorStyles.Right|AnchorStyles.Top;
         const AnchorStyles Across=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right;
 
@@ -250,22 +252,50 @@ namespace Vigia
                     closing=true; e.Cancel=true; Stop();
                 }
             };
+            awaitingRestartChoice=previous!=null;
             pulse.Interval=85;
             pulse.Tick+=delegate { TickUi(); };
             pulse.Start();
-            Shown+=delegate { Launch(previous!=null && previous.Monitor?Work.Protect:Work.Startup); };
+            Shown+=delegate {
+                UpdateBanner();
+                var job=InitialWork(previous,ConfirmReading);
+                awaitingRestartChoice=false;
+                if(IsDisposed || closing || license==null || !license.Active) return;
+                if(!job.HasValue) {
+                    message="Bot desligado. Use Ler personagens quando quiser.";
+                    Tell("Leitura adiada ao reiniciar. A proteção está desligada.");
+                    return;
+                }
+                // O monitor consome a leitura na primeira rodada e reutiliza os resultados.
+                if(job==Work.Protect) Interlocked.Exchange(ref requested,ReadCommand);
+                Launch(job.Value);
+            };
             ResumeLayout(false);
+        }
+        static Work? InitialWork(RestartInfo previous,Func<bool,bool> confirm)
+        {
+            if(previous==null) return Work.Startup;
+            if(!confirm(previous.Monitor)) return null;
+            return previous.Monitor?Work.Protect:Work.Identify;
+        }
+        bool ConfirmReading(bool resume)
+        {
+            using(var prompt=new RestartPrompt(resume))
+                return prompt.ShowDialog(this)==DialogResult.OK;
         }
         void SetupHeaderTips()
         {
             const string readHelp="Atualiza os nomes e o estado do PvP na lista.\n"+
                 "O Vigia alterna as janelas e usa o mouse para abrir\n"+
                 "os painéis do jogo sem ativar ou desativar o PvP.";
-            const string restartHelp="Reabre o Vigia com as mesmas configurações.\n"+
-                "O bot continua ligado ou desligado como antes.\n"+
+            const string restartHelp="Reabre o Vigia com as mesmas configurações e\n"+
+                "pergunta se você quer ler os personagens.\n"+
+                "Se o bot estava ligado, a leitura retoma a proteção.\n"+
+                "Sem a leitura, o bot fica desligado.\n"+
                 "Se a contagem para reativar o PvP já começou,\n"+
                 "ela recomeça do zero.";
-            const string updateHelp="Procura uma nova versão do Vigia.\n"+
+            string updateHelp="O Vigia verifica a cada "+UpdateMinutes+" minutos.\n"+
+                "Clique para verificar agora.\n"+
                 "Você escolhe quando instalar a atualização.";
             const TextFormatFlags flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
             headerTips.Popup+=delegate(object sender,PopupEventArgs e) {
@@ -321,14 +351,13 @@ namespace Vigia
                     UpdateStatus(release==null?"Já está atualizado":"Nova versão disponível");
                     Tell(release==null?"O Vigia já está atualizado.":"Vigia "+release.Version+" disponível.");
                 }
-                nextUpdate=DateTime.UtcNow.AddHours(4);
             } catch(OperationCanceledException) { }
               catch(Exception) {
                 if(!CanCheckUpdates()) return;
-                nextUpdate=DateTime.UtcNow.AddMinutes(30);
                 if(manualCheck) UpdateStatus("Falha. Tentar de novo",true);
                 Tell("Não foi possível conferir atualizações. O Vigia tentará novamente mais tarde.");
             } finally {
+                nextUpdate=DateTime.UtcNow.AddMinutes(UpdateMinutes);
                 checkingUpdate=manualCheck=false;
                 if(!IsDisposed && !Disposing) checkUpdates.Enabled=true;
             }
@@ -337,11 +366,11 @@ namespace Vigia
         {
             if(!CanCheckUpdates() || checkingUpdate) return;
             if(clearUpdateStatus!=DateTime.MinValue && DateTime.UtcNow>=clearUpdateStatus) UpdateStatus();
-            if(available==null) {
-                if(DateTime.UtcNow>=nextUpdate) StartUpdateCheck(false);
+            if(DateTime.UtcNow>=nextUpdate) {
+                StartUpdateCheck(false);
                 return;
             }
-            if(!Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
+            if(available==null || awaitingRestartChoice || !Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
                 (worker!=null && (!monitoring || !running || Volatile.Read(ref requested)!=0))) return;
             var release=available;
             available=null;
@@ -464,9 +493,10 @@ namespace Vigia
             if(worker==null) { Launch(job,target); return; }
             if(!monitoring || cancel.IsCancellationRequested || worker.IsCompleted || Volatile.Read(ref requested)!=0) return;
             pendingTarget=target;
-            int command=job==Work.Identify?2:job==Work.EnableAll?1:-1;
+            int command=job==Work.Identify?ReadCommand:job==Work.EnableAll?1:-1;
             if(Interlocked.CompareExchange(ref requested,command,0)!=0) return;
-            Tell(target!=null?(command==1?"Ativação":"Desativação")+" individual solicitada • "+target.Name:command==2?"Nova leitura solicitada.":command==1?"Ativação manual solicitada.":"Desativação manual solicitada.");
+            Tell(target!=null?(command==1?"Ativação":"Desativação")+" individual solicitada • "+target.Name:
+                command==ReadCommand?"Nova leitura solicitada.":command==1?"Ativação manual solicitada.":"Desativação manual solicitada.");
         }
         bool? ManualRequest()
         {
@@ -499,7 +529,7 @@ namespace Vigia
                         Tell("Bot ligado. Lendo o painel de cada jogo.");
                         running=true;
                         guard.Run(ManualRequest,delegate { Interlocked.Exchange(ref requested,0); },
-                            delegate { return Interlocked.CompareExchange(ref requested,0,2)==2; },timer,()=>pendingTarget);
+                            delegate { return Interlocked.CompareExchange(ref requested,0,ReadCommand)==ReadCommand; },timer,()=>pendingTarget);
                     } else if(job==Work.EnableAll || job==Work.DisableAll) {
                         guard.Manual(job==Work.EnableAll,target);
                         message="Comando concluído. Confira o resultado por personagem.";
@@ -604,6 +634,8 @@ namespace Vigia
                 if((licenseCheck==null || licenseCheck.IsCompleted) && license.NeedsCheck)
                     licenseCheck=license.Refresh();
             }
+            // As consultas continuam enquanto a pergunta está aberta, sem inspecionar o jogo.
+            if(awaitingRestartChoice) { OfferUpdate(); return; }
             if(restoreSignal.WaitOne(0)) tray.Restore();
             if(worker!=null && Desktop.GetAsyncKeyState(0x77)<0) Stop();
             string s;

@@ -55,6 +55,12 @@ namespace Vigia
             Check(task.IsCompleted,"consulta encerrada");
             task.GetAwaiter().GetResult();
         }
+        static void CheckSchedule(MainForm form)
+        {
+            var remaining=Field<DateTime>(form,"nextUpdate")-DateTime.UtcNow;
+            Check(remaining>TimeSpan.FromSeconds(295) && remaining<=TimeSpan.FromMinutes(5),
+                "próxima consulta em cinco minutos");
+        }
         static void Test(string folder)
         {
             var server=new Server();
@@ -68,12 +74,15 @@ namespace Vigia
                 var current=AppUpdate.Current.ToString(3);
                 Check(form.Controls.OfType<Label>().Any(l=>l.Text=="v"+current) &&
                     button.Text=="Verificar atualizações","versão instalada e botão");
+                Check(Field<DateTime>(form,"nextUpdate")<=DateTime.UtcNow,"consulta inicial imediata");
                 server.Reply="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v"+current+"\"}";
                 Finish(Query(form,source,true));
+                CheckSchedule(form);
                 Check(button.Text=="Já está atualizado" && button.Enabled && Field<ReleaseInfo>(form,"available")==null,
                     "versão atual");
                 server.Reply=null;
                 Finish(Query(form,source,true));
+                CheckSchedule(form);
                 Check(button.Text.StartsWith("Falha") && !button.Text.Contains("https") && button.Enabled && license.Active,
                     "erro permite nova tentativa sem expor o endereço nem invalidar a licença");
 
@@ -84,6 +93,7 @@ namespace Vigia
                     "\"https://github.com/gvnnunes/vigiapvp/releases/download/v"+next+"/VigiaPvP.exe\"}]}";
                 FormType.GetField("offered",Private).SetValue(form,next);
                 Finish(Query(form,source,false));
+                CheckSchedule(form);
                 Check(Field<ReleaseInfo>(form,"available")==null,"respeitar Agora não na consulta automática");
                 server.Pending=new TaskCompletionSource<HttpResponseMessage>();
                 var background=Query(form,source,false);
@@ -95,7 +105,7 @@ namespace Vigia
                 Finish(background);
                 Check(button.Enabled && Field<ReleaseInfo>(form,"available").Version==next,
                     "oferecer versão adiada a pedido do usuário");
-                Check(Field<DateTime>(form,"nextUpdate")>DateTime.UtcNow.AddHours(3),"preservar consultas periódicas");
+                CheckSchedule(form);
             }
         }
         [STAThread] static void Main()
@@ -103,7 +113,7 @@ namespace Vigia
             string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"VigiaCheck-"+Guid.NewGuid().ToString("N"))).FullName;
             try {
                 Test(folder);
-                Console.WriteLine("Consulta manual, versão, erro, adiamento e consulta simultânea OK.");
+                Console.WriteLine("Consultas em 5 minutos, versão, erro, adiamento e consulta simultânea OK.");
             } finally {
                 File.Delete(Path.Combine(folder,"licenca.dat"));
                 Directory.Delete(Path.Combine(folder,"VigiaPvP"));

@@ -1,3 +1,3 @@
-- A versão instalada agora aparece em destaque ao lado do nome Vigia PvP.
-- Use “Verificar atualizações” quando quiser, inclusive para retomar uma atualização que você adiou.
-- Se o servidor de licenças ficar indisponível, use “Tentar a mesma chave” para validar novamente sem precisar digitá-la.
+- O Vigia verifica se há atualizações ao abrir e a cada 5 minutos.
+- Ao reiniciar, o Vigia pergunta se você quer ler os personagens antes de alternar as janelas do jogo.
+- Se o bot estava ligado, confirme a leitura para retomar a proteção. Se escolher “Agora não”, o bot ficará desligado.
