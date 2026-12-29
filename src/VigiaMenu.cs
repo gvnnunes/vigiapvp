@@ -180,6 +180,48 @@ namespace Vigia
             }
         }
 
+        internal sealed class UpdateButton : Button
+        {
+            internal const string DefaultText="Verificar atualizações";
+            bool over;
+
+            internal UpdateButton()
+            {
+                Text=AccessibleName=DefaultText;
+                Cursor=Cursors.Hand;
+                Font=new Font("Segoe UI",9f,FontStyle.Bold);
+                FlatStyle=FlatStyle.Flat;
+                FlatAppearance.BorderSize=0;
+                DoubleBuffered=true;
+                ForeColor=Mint;
+                SetBounds(70,33,163,25);
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); over=true; Invalidate(); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); over=false; Invalidate(); }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g=e.Graphics;
+                g.Clear(Base);
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                float k=Height/25f;
+                bool hot=Enabled && (over || (Focused && ShowFocusCues));
+                if(hot) Box(g,new RectangleF(1,1,Width-2,Height-2),5*k,Hover,Color.Empty);
+                Color color=Enabled?ForeColor:Dim;
+                var saved=g.Save();
+                g.TranslateTransform(5*k,Height/2f-6*k);
+                g.ScaleTransform(k,k);
+                using(var p=new Pen(color,1.5f)) {
+                    p.StartCap=p.EndCap=LineCap.Round;
+                    p.LineJoin=LineJoin.Round;
+                    g.DrawArc(p,1,1,10,10,35,280);
+                    g.DrawLines(p,new[]{new Point(7,3),new Point(11,3),new Point(11,0)});
+                }
+                g.Restore(saved);
+                int left=(int)(23*k);
+                LabelText(g,Text,Font,new Rectangle(left,0,Width-left,Height),color);
+            }
+        }
+
         internal sealed class HeaderButton : Button
         {
             readonly MenuAction action;

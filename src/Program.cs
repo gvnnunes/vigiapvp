@@ -83,6 +83,7 @@ namespace Vigia
         readonly TrayController tray;
         readonly EventWaitHandle restoreSignal=new EventWaitHandle(false,EventResetMode.AutoReset,Program.RestoreSignal);
         readonly VigiaMenu.HeaderButton excluded,restart;
+        readonly VigiaMenu.UpdateButton checkUpdates=new VigiaMenu.UpdateButton();
         readonly VigiaMenu excludedMenu=new VigiaMenu(340);
         readonly ToolTip headerTips=new ToolTip {
             OwnerDraw=true,ShowAlways=true,InitialDelay=400,AutoPopDelay=12000
@@ -107,8 +108,8 @@ namespace Vigia
         readonly CancellationTokenSource updateLifetime=new CancellationTokenSource();
         ReleaseInfo available;
         Version offered;
-        DateTime nextUpdate;
-        bool checkingUpdate,showingUpdate;
+        DateTime nextUpdate,clearUpdateStatus;
+        bool checkingUpdate,manualCheck,showingUpdate;
         Task<bool> licenseCheck;
         CancellationTokenSource cancel;
         Task worker,passive;
@@ -144,7 +145,7 @@ namespace Vigia
             Font=new Font("Segoe UI",10f);
             AutoScaleMode=AutoScaleMode.Dpi;
             ClientSize=new Size(910,790);
-            MinimumSize=new Size(845,709);
+            MinimumSize=new Size(868,709);
             Bitmap logo;
             using(var appIcon=new Icon(typeof(MainForm),"vigia.ico"))
             using(var mark=new Icon(appIcon,64,64)) logo=mark.ToBitmap();
@@ -169,8 +170,13 @@ namespace Vigia
                 pulse.Dispose(); restoreSignal.Dispose(); tray.Dispose(); excludedMenu.Dispose(); headerTips.Dispose();
                 logo.Dispose(); idleIcon.Dispose(); watchingIcon.Dispose(); waitingIcon.Dispose();
             };
-            LabelAt(this,"Vigia PvP",73,6,138,31,16,Ink,true);
-            LabelAt(this,"AESIRTALE   •   v"+AppUpdate.Current.ToString(3),75,34,192,19,8.5f,Dim,true);
+            LabelAt(this,"Vigia PvP",71,3,111,31,15.5f,Ink,true);
+            var version=LabelAt(this,"v"+AppUpdate.Current.ToString(3),182,9,54,21,9f,Mint,true);
+            version.TextAlign=ContentAlignment.MiddleCenter;
+            version.BackColor=Color.FromArgb(22,57,58);
+            version.AccessibleName="Versão instalada do Vigia "+AppUpdate.Current.ToString(3);
+            Controls.Add(checkUpdates);
+            checkUpdates.Click+=delegate { StartUpdateCheck(true); };
             diagnose=MakeButton("Diagnóstico sem cliques",685,550,201,32,Slate,Ink);
             diagnose.Visible=false;
             identify=new VigiaMenu.HeaderButton(MenuAction.Read,"Ler personagens",723,163);
@@ -259,6 +265,8 @@ namespace Vigia
                 "O bot continua ligado ou desligado como antes.\n"+
                 "Se a contagem para reativar o PvP já começou,\n"+
                 "ela recomeça do zero.";
+            const string updateHelp="Procura uma nova versão do Vigia.\n"+
+                "Você escolhe quando instalar a atualização.";
             const TextFormatFlags flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
             headerTips.Popup+=delegate(object sender,PopupEventArgs e) {
                 var size=TextRenderer.MeasureText(headerTips.GetToolTip(e.AssociatedControl),Font,Size.Empty,flags);
@@ -273,30 +281,64 @@ namespace Vigia
             };
             identify.AccessibleDescription=readHelp.Replace('\n',' ');
             restart.AccessibleDescription=restartHelp.Replace('\n',' ');
+            checkUpdates.AccessibleDescription=updateHelp.Replace('\n',' ');
             headerTips.SetToolTip(identify,readHelp);
             headerTips.SetToolTip(restart,restartHelp);
+            headerTips.SetToolTip(checkUpdates,updateHelp);
         }
-        async void CheckForUpdates()
+        void UpdateStatus(string text=null,bool error=false)
         {
+            checkUpdates.Text=text??VigiaMenu.UpdateButton.DefaultText;
+            checkUpdates.ForeColor=error?Amber:Mint;
+            checkUpdates.AccessibleName=text==null?checkUpdates.Text:text+". "+VigiaMenu.UpdateButton.DefaultText;
+            clearUpdateStatus=text==null?DateTime.MinValue:DateTime.UtcNow.AddSeconds(6);
+        }
+        bool CanCheckUpdates()
+        {
+            return !IsDisposed && !Disposing && !closing && !showingUpdate && NextSession==null &&
+                updates!=null && license!=null && license.Active;
+        }
+        async void StartUpdateCheck(bool manual)
+        {
+            if(!CanCheckUpdates()) return;
+            using(var source=new GitHubReleases()) await CheckForUpdates(source,manual);
+        }
+        async Task CheckForUpdates(GitHubReleases source,bool manual)
+        {
+            // Um clique durante a consulta automática aproveita a requisição que já está em andamento.
+            if(manual) {
+                manualCheck=true;
+                UpdateStatus("Verificando…");
+                checkUpdates.Enabled=false;
+            }
+            if(checkingUpdate) return;
             checkingUpdate=true;
             try {
-                using(var source=new GitHubReleases()) {
-                    var release=await source.CheckAsync(AppUpdate.Current,updateLifetime.Token);
-                    if(release!=null && release.Version!=offered) available=release;
+                var release=await source.CheckAsync(AppUpdate.Current,updateLifetime.Token);
+                if(!CanCheckUpdates()) return;
+                available=release!=null && (manualCheck || release.Version!=offered)?release:null;
+                if(manualCheck) {
+                    UpdateStatus(release==null?"Já está atualizado":"Nova versão disponível");
+                    Tell(release==null?"O Vigia já está atualizado.":"Vigia "+release.Version+" disponível.");
                 }
                 nextUpdate=DateTime.UtcNow.AddHours(4);
             } catch(OperationCanceledException) { }
               catch(Exception) {
-                // Uma falha no serviço de atualização não interfere na proteção ou na licença.
+                if(!CanCheckUpdates()) return;
                 nextUpdate=DateTime.UtcNow.AddMinutes(30);
+                if(manualCheck) UpdateStatus("Falha. Tentar de novo",true);
                 Tell("Não foi possível conferir atualizações. O Vigia tentará novamente mais tarde.");
-            } finally { checkingUpdate=false; }
+            } finally {
+                checkingUpdate=manualCheck=false;
+                if(!IsDisposed && !Disposing) checkUpdates.Enabled=true;
+            }
         }
         void OfferUpdate()
         {
-            if(updates==null || closing || showingUpdate || NextSession!=null || license==null || !license.Active) return;
+            if(!CanCheckUpdates() || checkingUpdate) return;
+            if(clearUpdateStatus!=DateTime.MinValue && DateTime.UtcNow>=clearUpdateStatus) UpdateStatus();
             if(available==null) {
-                if(!checkingUpdate && DateTime.UtcNow>=nextUpdate) CheckForUpdates();
+                if(DateTime.UtcNow>=nextUpdate) StartUpdateCheck(false);
                 return;
             }
             if(!Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
@@ -304,6 +346,7 @@ namespace Vigia
             var release=available;
             available=null;
             offered=release.Version;
+            UpdateStatus();
             bool installed;
             showingUpdate=true;
             try {
