@@ -51,6 +51,7 @@ namespace Vigia
         readonly Dictionary<string,int> failures=new Dictionary<string,int>();
         readonly Dictionary<string,DateTime> passiveNext=new Dictionary<string,DateTime>();
         readonly Dictionary<string,HashSet<string>> visible=new Dictionary<string,HashSet<string>>();
+        readonly HashSet<string> waitingForHud=new HashSet<string>();
         readonly CancellationToken token;
         readonly Board board;
 
@@ -126,6 +127,52 @@ namespace Vigia
             if(!focusTest) log("O diagnóstico manual alterna as janelas para testar o foco, sem clicar.");
         }
 
+        Rectangle ReadHud(Client w,Bitmap frame)
+        {
+            var hud=Vision.FindHud(frame);
+            if(!hud.IsEmpty) waitingForHud.Remove(w.Key);
+            return hud;
+        }
+
+        bool MapHidesHud(Client w,Bitmap frame,Rectangle hud)
+        {
+            return hud.IsEmpty && !waitingForHud.Contains(w.Key) && board.Included(w) &&
+                Vision.IsMapExpanded(frame) && Vision.FindPanel(frame).IsEmpty;
+        }
+
+        // Somente em primeiro plano. M alterna o mapa, portanto revalidar a imagem
+        // e não repetir o atalho nas retentativas até ver as espadas de novo.
+        Bitmap GrabForPvP(Client w,out Rectangle hud,Func<bool> authorized=null)
+        {
+            Bitmap frame=desk.Grab(w,false);
+            try {
+                hud=ReadHud(w,frame);
+                if(!MapHidesHud(w,frame,hud)) return frame;
+                bool sent=desk.MinimizeMap(w,fresh=>MapHidesHud(w,fresh,ReadHud(w,fresh)) &&
+                    !token.IsCancellationRequested && (authorized==null || authorized()));
+                if(sent) {
+                    waitingForHud.Add(w.Key);
+                    log(w.Label+" • mapa expandido detectado. Aguardando o botão PvP.");
+                }
+                // Mesmo que o usuário já tenha fechado o mapa entre as capturas,
+                // a imagem antiga não serve para decidir onde clicar.
+                for(int i=0;i<(sent?5:1);i++) {
+                    if(frame!=null) frame.Dispose();
+                    frame=null;
+                    if(sent) desk.Wait(i<2?100:200);
+                    token.ThrowIfCancellationRequested();
+                    if(!board.Included(w)) return null;
+                    frame=desk.Grab(w,false);
+                    hud=ReadHud(w,frame);
+                    if(!hud.IsEmpty || !Vision.FindPanel(frame).IsEmpty) break;
+                }
+                return frame;
+            } catch {
+                if(frame!=null) frame.Dispose();
+                throw;
+            }
+        }
+
         Bitmap Open(Client w,Bitmap current,Rectangle hud,out Rectangle panel,out bool owned)
         {
             owned=false;
@@ -164,9 +211,9 @@ namespace Vigia
             }
             // Alguns clientes ainda exibem um quadro incompleto logo após receber foco.
             desk.Wait(90);
-            using(Bitmap b=desk.Grab(w,false)) {
+            Rectangle hud;
+            using(Bitmap b=GrabForPvP(w,out hud)) {
                 if(b==null) { board.Detail(w,"Sem imagem"); log(w.Label+" • janela inacessível."); return null; }
-                Rectangle hud=Vision.FindHud(b);
                 var ring=Reading.ColorOf(b,hud);
                 if(ring!=Ring.Unknown) board.Observe(w,null,ring,"Lendo o nome…");
                 Rectangle p;
@@ -214,9 +261,9 @@ namespace Vigia
             if(!desk.Focus(w)) { attempt.Failure="Sem foco na janela"; return Result.Blocked; }
             Ring target=enable?Ring.Red:Ring.Blue;
             Result unchanged=enable?Result.Active:Result.Inactive;
-            using (var current=desk.Grab(w,false)) {
+            Rectangle hud;
+            using (var current=GrabForPvP(w,out hud,attempt.Authorized)) {
                 if (current==null) { attempt.Failure="Sem imagem da janela"; return Result.Blocked; }
-                var hud=Vision.FindHud(current);
                 var ring=Reading.ColorOf(current,hud);
                 if(ring!=Ring.Unknown) board.Observe(w,null,ring);
                 if(ring==target && !board.HasRemovedNames) {
@@ -603,43 +650,56 @@ namespace Vigia
         // Aviso novo sem registro no log só inicia uma conferência. Exige aumento no painel.
         string VisualCheck(Client w)
         {
-            Sample old;
             DateTime next;
             if(passiveNext.TryGetValue(w.Key,out next) && next>DateTime.Now) return null;
             passiveNext[w.Key]=DateTime.Now.AddSeconds(3);
             using(var b=desk.Grab(w,true)) {
-                if(b==null) { board.Observe(w,null,Ring.Unknown,null,true); return null; }
-                Rectangle hud=Vision.FindHud(b);
-                Ring ring=Reading.ColorOf(b,hud);
-                if(ring==Ring.Unknown) {
-                    var p=Vision.FindPanel(b);
-                    if(!p.IsEmpty) ring=Reading.Resolve(ring,reader.Panel(b,p));
+                var hud=ReadHud(w,b);
+                // Uma janela nova já será conferida por Inspect. Durante o
+                // monitoramento preservar o contador anterior e os avisos de morte.
+                if(history.ContainsKey(w.Key) && MapHidesHud(w,b,hud)) {
+                    desk.Begin();
+                    try {
+                        if(desk.Focus(w))
+                            using(var fresh=GrabForPvP(w,out hud)) return ReadVisual(w,fresh,hud);
+                    } finally { desk.End(); }
                 }
-                board.Observe(w,null,ring,null,true);
-                if(!history.TryGetValue(w.Key,out old) || !old.Known) return null;
-                if(ring!=Ring.Unknown) {
-                    old.Ring=ring;
-                    if(!failures.ContainsKey(w.Key)) nextProbe.Remove(w.Key);
-                }
-                if(hud.IsEmpty) return null;
-                var feed=reader.Notices(b,false);
-                string fresh=feed.FirstOrDefault(n=>n.EndsWith(">"+old.Name,StringComparison.OrdinalIgnoreCase)
-                    && !visible[w.Key].Contains(n));
-                visible[w.Key]=feed;
-                if(fresh!=null) old.Feed.Remove(fresh);
-                return fresh;
+                return ReadVisual(w,b,hud);
             }
+        }
+        string ReadVisual(Client w,Bitmap b,Rectangle hud)
+        {
+            if(b==null) { board.Observe(w,null,Ring.Unknown,null,true); return null; }
+            Ring ring=Reading.ColorOf(b,hud);
+            if(ring==Ring.Unknown) {
+                var p=Vision.FindPanel(b);
+                if(!p.IsEmpty) ring=Reading.Resolve(ring,reader.Panel(b,p));
+            }
+            board.Observe(w,null,ring,null,true);
+            Sample old;
+            if(!history.TryGetValue(w.Key,out old) || !old.Known) return null;
+            if(ring!=Ring.Unknown) {
+                old.Ring=ring;
+                if(!failures.ContainsKey(w.Key)) nextProbe.Remove(w.Key);
+            }
+            if(hud.IsEmpty) return null;
+            var feed=reader.Notices(b,false);
+            string fresh=feed.FirstOrDefault(n=>n.EndsWith(">"+old.Name,StringComparison.OrdinalIgnoreCase)
+                && !visible[w.Key].Contains(n));
+            visible[w.Key]=feed;
+            if(fresh!=null) old.Feed.Remove(fresh);
+            return fresh;
         }
         void Forget(string key)
         {
             history.Remove(key); visible.Remove(key); passiveNext.Remove(key);
-            nextProbe.Remove(key); failures.Remove(key);
+            nextProbe.Remove(key); failures.Remove(key); waitingForHud.Remove(key);
         }
         List<Client> Reconcile(bool recheckNames=false)
         {
             var clients=board.Sync(desk.Clients(),recheckNames);
             var current=new HashSet<string>(clients.Select(w=>w.Key));
-            foreach(string key in nextProbe.Keys.Concat(history.Keys).Concat(passiveNext.Keys)
+            foreach(string key in nextProbe.Keys.Concat(history.Keys).Concat(passiveNext.Keys).Concat(waitingForHud)
                 .Distinct().Where(k=>!current.Contains(k)).ToArray()) Forget(key);
             var roots=new HashSet<string>(clients.Select(w=>w.Root),StringComparer.OrdinalIgnoreCase);
             foreach(string dir in logs.Keys.Where(k=>!roots.Contains(k)).ToArray()) {

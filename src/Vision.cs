@@ -13,7 +13,28 @@ namespace Vigia
         private static readonly Gray Hud = Resource("hud.png");
         private static readonly Gray Panel = Resource("panel.png");
         private static readonly Gray Combat = Resource("combat.png",true);
+        private static readonly Gray MapSymbols = DrawMapSymbols();
         private static readonly Scale[] Scales = CreateScales();
+
+        // Modelos geométricos do marcador e do X. O cenário e o nome da região variam.
+        private static Gray DrawMapSymbols()
+        {
+            using (var symbols = new Bitmap(48, 32))
+            {
+                using (var g = Graphics.FromImage(symbols))
+                using (var pen = new Pen(Color.White, 1.35f))
+                {
+                    g.Clear(Color.Black);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.FillPolygon(Brushes.White, new[] {new Point(12,15),new Point(19,15),new Point(16,22)});
+                    g.FillEllipse(Brushes.White, 11.5f, 10, 8, 8);
+                    g.FillEllipse(Brushes.Black, 14, 12.5f, 3, 3);
+                    g.DrawLine(pen, 33, 13, 38, 18);
+                    g.DrawLine(pen, 33, 18, 38, 13);
+                }
+                return new Gray(symbols);
+            }
+        }
 
         private static Gray Resource(string name, bool peak=false)
         {
@@ -130,7 +151,7 @@ namespace Vigia
         private sealed class Scale
         {
             internal readonly double S;
-            internal readonly Patch HudIcon, Horn, PanelIcon, Title, Close;
+            internal readonly Patch HudIcon, Horn, PanelIcon, Title, Close, MapPin, MapClose;
             internal readonly int X, Y, Other, Above, Below;
             internal Scale(double s)
             {
@@ -140,6 +161,8 @@ namespace Vigia
                 PanelIcon = new Patch(Panel, 33, 32, 22, 22, s);
                 Title = new Patch(Panel, 75, 40, 80, 18, s);
                 Close = new Patch(Panel, 333, 28, 30, 30, s);
+                MapPin = new Patch(MapSymbols, 5, 5, 22, 22, s);
+                MapClose = new Patch(MapSymbols, 29, 9, 14, 14, s);
                 // Da guarda da espada esquerda até o centro e a outra guarda.
                 X = Round(5*s);
                 Y = Round(4*s);
@@ -181,6 +204,59 @@ namespace Vigia
             return Locate(image, false);
         }
         public static Rectangle FindPanel(Bitmap image) { return Locate(image, true); }
+
+        public static bool IsMapExpanded(Bitmap image)
+        {
+            if (image == null || image.Width < 250 || image.Height < 285) return false;
+            // Cabeçalho do mapa de Midgard, ancorado no canto inferior direito.
+            // Somente a região que pode conter o cabeçalho nas escalas de 75% a 200%.
+            int left = Math.Max(0, image.Width-690), top = Math.Max(0, image.Height-800);
+            var area = new Rectangle(left,top,image.Width-left,image.Height-220-top);
+            Gray frame;
+            using (var crop = image.Clone(area,PixelFormat.Format32bppRgb)) frame = new Gray(crop);
+            foreach (Scale scale in Scales)
+            {
+                double s = scale.S;
+                int px = frame.Width-Round(315*s), py = image.Height-top-Round(364*s);
+                if (px < 0 || py < 0) continue;
+                // A grade de escalas tem passo de 5%. Tolerar o arredondamento
+                // da posição e refinar a distância pelo X à direita do marcador.
+                for (int y = Math.Max(Round(16*s),py-12); y <= py+12; y++)
+                for (int x = Math.Max(0,px-12); x <= px+12; x++)
+                {
+                    if (frame.Values[(y+Round(2*s))*frame.Width+x] < 100 ||
+                        scale.MapPin.Score(frame,x,y) < .66) continue;
+                    Point close;
+                    if (scale.MapClose.Best(frame,x+Round(284*s),y,10,2,out close) < .60) continue;
+                    if (MapHeader(frame,x,y,(close.X-x)/284.0)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool MapHeader(Gray frame, int x, int y, double s)
+        {
+            // Letras claras do título acima do nome da região e linha horizontal
+            // que separa o cabeçalho do mapa. Os dois símbolos sozinhos não bastam.
+            int w = frame.Width, letters = 0;
+            for (int i = x+Round(42*s); i < x+Round(175*s); i++)
+                for (int j = y-Round(14*s); j <= y-Round(5*s); j++)
+                    if (frame.Values[j*w+i] >= 108) { letters++; break; }
+            if (letters < 25*s) return false;
+            int line = y+Round(24*s);
+            for (int j = line-2; j <= line+2; j++)
+            {
+                int hits = 0;
+                for (int k = 0; k < 16; k++)
+                {
+                    int i = j*w+x+Round(k*18*s);
+                    if (frame.Values[i] > frame.Values[i-4*w]+30 &&
+                        frame.Values[i] > frame.Values[i+4*w]+30) hits++;
+                }
+                if (hits >= 13) return true;
+            }
+            return false;
+        }
 
         private static Rectangle Locate(Bitmap image, bool panel)
         {

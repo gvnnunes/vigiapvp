@@ -1,2 +1,2 @@
-- A reconexão com o servidor de licenças agora é silenciosa.
-- O bot mantém o monitoramento, os comandos e o temporizador durante falhas de conexão em uma sessão já validada.
+- Quando o mapa expandido esconde o botão PvP, o Vigia usa a tecla M para voltar ao minimapa e procura o botão novamente.
+- A verificação funciona por janela durante a leitura dos personagens, o monitoramento e os comandos de PvP. O Vigia confere a imagem e o foco antes de enviar a tecla.

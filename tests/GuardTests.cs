@@ -56,8 +56,12 @@ namespace Vigia
 
         internal sealed class Fake : IDesktop
         {
-            class Window { public bool Board, Modal, Off; public int Hits,Yes; }
-            readonly Window[] win={null,new Window(),new Window(),new Window {Off=true},new Window()};
+            internal sealed class Window
+            {
+                public bool Board, Modal, Off, Expanded, HideHud, Stuck, CollapseBeforeCheck;
+                public int Hits, Yes, MapChecks, MapKeys, ClosingFrames;
+            }
+            internal readonly Window[] win={null,new Window(),new Window(),new Window {Off=true},new Window()};
             public bool died, WrongQuestion, ReplaceButton, HideFirstName;
             public string Root;
             public Action OnTick;
@@ -78,6 +82,36 @@ namespace Vigia
                 using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
                 using(var b=new Bitmap(s)) return new Bitmap(b);
             }
+            internal static void DrawMap(Graphics g,int width,int height)
+            {
+                int x=width-315,y=height-364;
+                g.FillRectangle(Brushes.DarkSlateGray,x-29,y-24,336,48);
+                g.DrawLine(Pens.LightSteelBlue,x-25,y+24,x+303,y+24);
+                g.FillEllipse(Brushes.Black,x-16,y-16,32,32);
+                g.DrawEllipse(Pens.LightSteelBlue,x-16,y-16,32,32);
+                g.FillEllipse(Brushes.White,x-5,y-7,10,10);
+                g.FillPolygon(Brushes.White,new[]{new Point(x-5,y-2),new Point(x+5,y-2),new Point(x,y+7)});
+                g.FillEllipse(Brushes.Black,x-2,y-4,4,4);
+                g.FillRectangle(Brushes.Black,x+273,y-11,22,22);
+                var smoothing=g.SmoothingMode;
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawLine(Pens.LightSteelBlue,x+281,y-3,x+286,y+2);
+                g.DrawLine(Pens.LightSteelBlue,x+281,y+2,x+286,y-3);
+                g.SmoothingMode=smoothing;
+                using(var title=new Font("Segoe UI",10,FontStyle.Bold,GraphicsUnit.Pixel))
+                    g.DrawString("M A P A  D E  M I D G A R D",title,Brushes.White,x+42,y-15);
+            }
+            public bool MinimizeMap(Client w,Func<Bitmap,bool> stillExpanded)
+            {
+                var v=win[w.Pid];
+                v.MapChecks++;
+                if(v.CollapseBeforeCheck) v.Expanded=false;
+                using(var fresh=Grab(w,false))
+                    if(!stillExpanded(fresh)) return false;
+                v.MapKeys++;
+                if(!v.Stuck) v.Expanded=!v.Expanded;
+                return true;
+            }
             public Bitmap Grab(Client w,bool background)
             {
                 var b=new Bitmap(800,600);
@@ -95,7 +129,10 @@ namespace Vigia
                             if(c.R>c.B+25) hud.SetPixel(x,y,Color.FromArgb(c.B,c.R*4/5,c.R));
                         }
                     }
-                    g.DrawImageUnscaled(hud,584,301);
+                    if(!v.Expanded && !v.HideHud) {
+                        if(v.ClosingFrames>0) v.ClosingFrames--;
+                        else g.DrawImageUnscaled(hud,584,301);
+                    }
                     if(v.Board) {
                         g.DrawImageUnscaled(panel,115,58);
                         if(ReplaceButton && !v.Off) {
@@ -133,6 +170,7 @@ namespace Vigia
                             }
                         }
                     }
+                    if(v.Expanded) DrawMap(g,b.Width,b.Height);
                     if(v.Modal) {
                         g.FillRectangle(Brushes.Black,210,218,380,164);
                         string verb=v.Off!=WrongQuestion?"ativar":"desativar";
@@ -158,6 +196,74 @@ namespace Vigia
                 } else throw new Exception("Clique inesperado em "+p);
                 return true;
             }
+        }
+
+        static void TestMap(ScreenText ocr)
+        {
+            var input=typeof(Desktop).GetNestedType("KeyInput",BindingFlags.NonPublic);
+            Check(System.Runtime.InteropServices.Marshal.SizeOf(input)==40 &&
+                System.Runtime.InteropServices.Marshal.OffsetOf(input,"Key").ToInt32()==8,
+                "formato de INPUT para teclado no Windows x64");
+            Check(!Vision.IsMapExpanded(null),"sem captura não há mapa");
+            using(var map=new Bitmap(800,600)) {
+                using(var g=Graphics.FromImage(map)) Fake.DrawMap(g,800,600);
+                Check(Vision.IsMapExpanded(map),"cabeçalho do mapa de Midgard");
+                foreach(var missing in new [] {
+                    new Rectangle(468,219,34,34), new Rectangle(755,222,28,28),
+                    new Rectangle(522,220,146,14), new Rectangle(455,257,340,7)
+                })
+                using(var partial=new Bitmap(map)) {
+                    using(var g=Graphics.FromImage(partial)) g.FillRectangle(Brushes.Black,missing);
+                    Check(!Vision.IsMapExpanded(partial),"mapa incompleto "+missing);
+                }
+            }
+
+            var fake=new Fake {Root=Path.GetTempPath(),ClientCount=1};
+            var board=new Board();
+            var first=fake.win[1];
+            first.Expanded=true;
+            first.ClosingFrames=2;
+            using(var stop=new CancellationTokenSource()) {
+                var guard=new Guard(fake,ocr,s=>{},s=>{},stop.Token,board);
+                guard.Diagnose(false);
+                guard.Diagnose(true);
+                Check(first.MapChecks==0 && first.Expanded,"diagnóstico não envia M");
+                guard.Identify();
+                Check(first.MapKeys==1 && !first.Expanded && board.Players().Single().Name=="ArrobaTodos" &&
+                    first.Hits==0,"identificar após aguardar o retorno das espadas sem alterar o PvP");
+                first.Expanded=true;
+                fake.OnTick=delegate { stop.Cancel(); };
+                guard.Run();
+                Check(first.MapKeys==2 && !first.Expanded && first.Hits==0,
+                    "monitor percebe quando o mapa é expandido de novo");
+            }
+
+            var games=new Fake();
+            var group=new Guard(games,ocr,s=>{},s=>{},CancellationToken.None);
+            games.win[1].Expanded=games.win[3].Expanded=games.win[4].Expanded=true;
+            var result=group.Manual(false);
+            Check(games.win[1].MapKeys==1 && !games.Active(1) && games.win[2].MapChecks==0 &&
+                games.Confirmed(2)==1,"desativação em grupo com mapa expandido e minimapa");
+            Check(games.win[3].MapKeys==1 && games.Requests(3)==0 &&
+                result[games.Clients()[2].Key]==Result.Inactive && games.win[4].MapChecks==0,
+                "preservar conta inativa e não enviar tecla sem foco");
+
+            var failed=new Fake {ClientCount=3};
+            failed.win[1].Expanded=failed.win[1].Stuck=true;
+            failed.win[2].HideHud=true;
+            failed.win[3].Expanded=failed.win[3].Board=true;
+            var safe=new Guard(failed,ocr,s=>{},s=>{},CancellationToken.None);
+            result=safe.Manual(false);
+            Check(failed.win[1].MapKeys==1 && failed.Requests(1)==0 && failed.FocusCount[1]==2 &&
+                result[failed.Clients()[0].Key]==Result.Blocked,"mapa travado não repete M na segunda tentativa");
+            Check(failed.win[2].MapChecks==0 && failed.Requests(2)==0,"ausência das espadas não basta para enviar M");
+            Check(failed.win[3].MapChecks==0 && failed.win[3].Expanded,"painel PvP já visível dispensa M");
+
+            var race=new Fake {ClientCount=1};
+            race.win[1].Expanded=race.win[1].CollapseBeforeCheck=true;
+            new Guard(race,ocr,s=>{},s=>{},CancellationToken.None).Manual(false);
+            Check(race.win[1].MapChecks==1 && race.win[1].MapKeys==0 && !race.Active(1),
+                "se o mapa fechar antes da tecla, não reabrir e prosseguir com a leitura");
         }
 
         static void TestManual(ScreenText ocr)
@@ -343,6 +449,7 @@ namespace Vigia
                     fake.OnTick=delegate {
                         if(++ticks==1) {
                             Check(fake.Requests(1)==0 && fake.Requests(2)==0,"nenhum pedido ao iniciar");
+                            fake.win[1].Expanded=fake.win[2].Expanded=true;
                             fake.died=true;
                             File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
                                 +"[Game][INFO] [sempre:passive_chamada] effect=39 geracao=88 estado=288 vida=0 tick=900\r\n");
@@ -351,6 +458,9 @@ namespace Vigia
                     loop.Run();
                     Check(fake.Requests(1)==1 && fake.Confirmed(2)==1 && fake.Requests(3)==0 &&
                         fake.Requests(4)==0,"ciclo automático com log compartilhado, quatro processos e cancelamento");
+                    Check(fake.win[1].MapKeys==1 && fake.win[2].MapKeys==1 &&
+                        fake.win[3].MapKeys==0 && fake.win[4].MapKeys==0,
+                        "recolher mapa da vítima e da segunda conta ao confirmar a morte");
                 }
                 using(var stop=new CancellationTokenSource()) {
                     var fake=new Fake { Root=root };
@@ -460,6 +570,7 @@ namespace Vigia
                     catch(OperationCanceledException) { canceled=true; }
                     Check(canceled && second.Requests(1)==0,"interromper antes do clique");
                 }
+                TestMap(ocr);
                 TestManual(ocr);
                 TestSavedExclusion(ocr);
                 TestRestartReading(ocr);

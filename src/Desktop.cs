@@ -26,6 +26,7 @@ namespace Vigia
         bool Focus(Client w);
         Bitmap Grab(Client w, bool background);
         bool Click(Client w, Bitmap source, Rectangle rect);
+        bool MinimizeMap(Client w, Func<Bitmap,bool> stillExpanded);
         void Wait(int milliseconds);
         void Begin();
         void End();
@@ -38,6 +39,13 @@ namespace Vigia
             public int X,Y; public uint Data,Flags,Time; public IntPtr Extra;
         }
         [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type; public Mouse Mouse; }
+        // INPUT reserva o tamanho da união inteira, inclusive em eventos de teclado.
+        [StructLayout(LayoutKind.Explicit)] struct KeyPayload {
+            [FieldOffset(0)] public Mouse Mouse;
+            [FieldOffset(2)] public ushort Scan;
+            [FieldOffset(4)] public uint Flags;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct KeyInput { public uint Type; public KeyPayload Key; }
         delegate bool Callback(IntPtr h, IntPtr state);
         [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr value);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -55,6 +63,7 @@ namespace Vigia
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
         [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
         [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+        [DllImport("user32.dll",EntryPoint="SendInput")] static extern uint SendKeyInputs(uint count, KeyInput[] inputs, int size);
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
         [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
@@ -193,6 +202,43 @@ namespace Vigia
         {
             foreach (int k in new int[]{1,2,4,16,17,18,0x77})
                 if (GetAsyncKeyState(k)<0) return false;
+            return true;
+        }
+
+        bool MapKeyReady(Client w,out Rectangle area)
+        {
+            token.ThrowIfCancellationRequested();
+            if(!Geometry(w,out area) || (included!=null && !included(w)) || !ButtonsFree()) return false;
+            // Botões laterais, Win esquerdo/direito e a própria tecla M.
+            foreach(int key in new int[]{5,6,0x5B,0x5C,0x4D})
+                if(GetAsyncKeyState(key)<0) return false;
+            return GetForegroundWindow()==w.Hwnd;
+        }
+
+        public bool MinimizeMap(Client w,Func<Bitmap,bool> stillExpanded)
+        {
+            Rectangle before,after;
+            if(stillExpanded==null || !MapKeyReady(w,out before)) return false;
+            using(var fresh=Grab(w,false)) {
+                if(fresh==null || fresh.Size!=before.Size || !stillExpanded(fresh)) return false;
+            }
+
+            const uint keyboard=1,scanCode=0x0008,keyUp=0x0002;
+            const ushort scanM=0x32;
+            var down=new KeyInput {Type=keyboard,Key=new KeyPayload {Scan=scanM,Flags=scanCode}};
+            var up=down;
+            up.Key.Flags|=keyUp;
+            int size=Marshal.SizeOf(typeof(KeyInput));
+            if(!MapKeyReady(w,out after) || after!=before) return false;
+            token.ThrowIfCancellationRequested();
+            // Manter a tecla por alguns quadros para clientes que consultam o
+            // teclado a cada quadro. Soltar mesmo com F8 ou mudança de foco.
+            if(SendKeyInputs(1,new[]{down},size)!=1) return false;
+            try { Wait(65); }
+            finally {
+                if(SendKeyInputs(1,new[]{up},size)!=1)
+                    SendKeyInputs(1,new[]{up},size);
+            }
             return true;
         }
 

@@ -45,6 +45,10 @@ namespace Vigia
             public void Begin() { Sessions++; }
             public void End() { Sessions--; }
             public bool Focus(Client w) { focus = w.Pid; return true; }
+            public bool MinimizeMap(Client w, Func<Bitmap,bool> stillExpanded)
+            {
+                throw new InvalidOperationException("Atalho de mapa inesperado durante o combate.");
+            }
             public void Wait(int milliseconds)
             {
                 Time += milliseconds;
