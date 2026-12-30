@@ -13,16 +13,20 @@ namespace Vigia
         static readonly Color Amber=Color.FromArgb(255,204,121);
         readonly TextBox input;
         readonly Button submit,retry,exit;
-        readonly Label status;
+        readonly Label status,heading,connection;
+        readonly Control[] prompt;
+        readonly Timer reconnect=new Timer { Interval=LicenseSession.RetrySeconds*1000 };
         readonly string stored;
         readonly Func<string,Task<string>> validate;
-        string retryKey;
-        bool checking;
+        readonly Func<bool> unavailable;
+        string retryKey,pendingKey;
+        bool checking,waiting;
 
         internal ActivationForm(string serverHost,string savedKey,Func<string,Task<string>> validate,
-            string initialError=null)
+            string initialError=null,Func<bool> unavailable=null)
         {
             this.validate=validate;
+            this.unavailable=unavailable;
             stored=String.IsNullOrWhiteSpace(savedKey)?null:savedKey;
             retryKey=stored;
             SuspendLayout();
@@ -42,12 +46,14 @@ namespace Vigia
             using(var large=new Icon(appIcon,64,64)) image=large.ToBitmap();
             Controls.Add(new PictureBox { Location=new Point(24,20),Size=new Size(54,54),
                 SizeMode=PictureBoxSizeMode.Zoom,Image=image,TabStop=false });
-            Disposed+=delegate { image.Dispose(); appIcon.Dispose(); };
+            Disposed+=delegate { reconnect.Dispose(); image.Dispose(); appIcon.Dispose(); };
             Caption(this,"VIGIA PVP",91,19,417,20,9f,Mint,true);
-            Caption(this,"Ativação da licença",89,37,420,38,17f,Ink,true);
+            heading=Caption(this,"Ativação da licença",89,37,420,38,17f,Ink,true);
+            connection=Caption(this,"Verificando a licença…",26,84,386,42,10f,Dim);
+            connection.Visible=false;
 
             string label=stored==null?"Chave de ativação":"Nova chave (opcional)";
-            Caption(this,label,27,96,478,23,10f,Ink,true);
+            var inputLabel=Caption(this,label,27,96,478,23,10f,Ink,true);
             var field=new Panel {BackColor=Surface,TabIndex=0};
             field.SetBounds(28,126,480,46);
             Controls.Add(field);
@@ -82,12 +88,41 @@ namespace Vigia
                 "Verifica a chave da última tentativa.";
             submit.Click+=async delegate { await CheckKey(input.Text); };
             retry.Click+=async delegate { await CheckKey(retryKey); };
-            input.TextChanged+=delegate { if(!checking) UpdatePrompt(null); };
+            prompt=new Control[]{inputLabel,field,status,server,submit,retry};
+            input.TextChanged+=delegate { if(!checking && !waiting) UpdatePrompt(null); };
             UpdatePrompt(initialError);
+            if(stored!=null && initialError==null) ShowConnection(true);
+            reconnect.Tick+=async delegate {
+                if(!reconnect.Enabled) return;
+                reconnect.Stop();
+                await CheckKey(pendingKey);
+            };
+            FormClosing+=delegate { reconnect.Stop(); pendingKey=null; };
             Shown+=async delegate {
                 if(stored!=null && initialError==null) await CheckKey(stored);
                 else input.Focus();
             };
+            ResumeLayout(true);
+        }
+
+        void ShowConnection(bool active)
+        {
+            if(active==waiting) return;
+            waiting=active;
+            SuspendLayout();
+            foreach(var control in prompt) control.Visible=!active;
+            connection.Visible=active;
+            Text=active?"Vigia PvP":"Vigia PvP • Ativação";
+            heading.Text=active?"Conectando ao servidor…":"Ativação da licença";
+            if(active) AcceptButton=null;
+            exit.Location=active?new Point(retry.Right-exit.Width,connection.Top):
+                new Point(status.Left,submit.Top);
+            int oldHeight=Height;
+            ClientSize=new Size(ClientSize.Width,exit.Bottom+exit.Height/2);
+            if(Visible && WindowState==FormWindowState.Normal) {
+                var area=Screen.FromControl(this).WorkingArea;
+                Top=Math.Max(area.Top,Math.Min(area.Bottom-Height,Top+(oldHeight-Height)/2));
+            }
             ResumeLayout(true);
         }
 
@@ -151,7 +186,7 @@ namespace Vigia
 
         async Task CheckKey(string key)
         {
-            if(checking || IsDisposed) return;
+            if(checking || reconnect.Enabled || Disposing || IsDisposed || DialogResult!=DialogResult.None) return;
             if(String.IsNullOrWhiteSpace(key)) {
                 UpdatePrompt("Digite ou cole sua chave de ativação.");
                 input.Focus();
@@ -163,16 +198,29 @@ namespace Vigia
             submit.Enabled=retry.Enabled=false;
             status.ForeColor=Mint;
             status.Text="Validando a chave com o servidor…";
+            if(waiting) connection.Text="Verificando a licença…";
             string error;
             try { error=await validate(key); }
             catch(Exception) { error="Não foi possível validar a chave. Tente novamente."; }
             if(Disposing || IsDisposed || DialogResult==DialogResult.Cancel) return;
+            pendingKey=null;
             if(error==null) {
                 DialogResult=DialogResult.OK;
                 Close();
                 return;
             }
             checking=false;
+            if(unavailable!=null && unavailable()) {
+                // A chave da tentativa pode ser diferente da salva. Manter só em memória
+                // até o servidor responder, sem pedir ao usuário que a digite novamente.
+                pendingKey=key;
+                ShowConnection(true);
+                heading.Text="Aguardando o servidor";
+                connection.Text="O Vigia tentará novamente em "+LicenseSession.RetrySeconds+" segundos.";
+                reconnect.Start();
+                return;
+            }
+            ShowConnection(false);
             input.ReadOnly=false;
             // Uma tentativa com outra chave não substitui a licença já salva.
             retryKey=stored??key;

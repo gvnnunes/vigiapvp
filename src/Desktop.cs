@@ -200,6 +200,7 @@ namespace Vigia
         public bool Click(Client w, Bitmap source, Rectangle rect)
         {
             token.ThrowIfCancellationRequested();
+            if(included!=null && !included(w)) return false;
             Rectangle bounds;
             if (rect.IsEmpty || GetForegroundWindow()!=w.Hwnd || !Geometry(w,out bounds)
                 || bounds.Size!=source.Size || !ButtonsFree()) return false;
@@ -214,7 +215,7 @@ namespace Vigia
                     g.CopyFromScreen(bounds.X+sample.X,bounds.Y+sample.Y,0,0,sample.Size);
                 if (!Reading.SameContent(source,sample,fresh)) return false;
             }
-            if (!SetCursorPos(pt.X,pt.Y)) return false;
+            if ((included!=null && !included(w)) || !SetCursorPos(pt.X,pt.Y)) return false;
             lastCursor=pt; moved=true;
             Wait(65);
             Point actual;

@@ -40,7 +40,8 @@ namespace Vigia
                 string error=null;
                 while(true) {
                     using(var license=new LicenseSession(System.IO.Path.Combine(profile,"VigiaPvP"))) {
-                        using(var activation=new ActivationForm(LicenseSession.Endpoint.Host,license.SavedKey(),license.Activate,error))
+                        using(var activation=new ActivationForm(LicenseSession.Endpoint.Host,license.SavedKey(),
+                            license.Activate,error,()=>license.Unavailable))
                             if(activation.ShowDialog()!=DialogResult.OK || !license.Active) return;
                         updates.ShowInstalled(AppUpdate.Current,delegate(string oldVersion,string newVersion,string notes) {
                             using(var dialog=new UpdateForm(oldVersion,newVersion,notes)) dialog.ShowDialog();
@@ -110,7 +111,8 @@ namespace Vigia
         Version offered;
         DateTime nextUpdate,clearUpdateStatus;
         bool checkingUpdate,manualCheck,showingUpdate,awaitingReadingChoice;
-        Task<bool> licenseCheck;
+        Task licenseCheck;
+        bool retryingLicense;
         CancellationTokenSource cancel;
         Task worker,passive;
         DateTime nextRead;
@@ -509,6 +511,7 @@ namespace Vigia
         void Launch(Work job,PlayerRow target=null)
         {
             if(worker!=null || license==null || !license.Active) return;
+            if(job==Work.Protect || job==Work.EnableAll || job==Work.DisableAll) CheckLicense(true);
             Interlocked.Increment(ref session);
             monitoring=job==Work.Protect;
             timer.Reset();
@@ -521,9 +524,8 @@ namespace Vigia
             var token=cancel.Token;
             worker=Task.Factory.StartNew(delegate {
                 try {
-                    if((monitoring || job==Work.EnableAll || job==Work.DisableAll) &&
-                       !license.Refresh(true).GetAwaiter().GetResult()) return;
                     token.ThrowIfCancellationRequested();
+                    if(!license.Active) return;
                     var ocr=new ScreenText();
                     Tell(ocr.Status);
                     if(!ocr.Ready) { message=ocr.Status; return; }
@@ -624,18 +626,31 @@ namespace Vigia
             identify.Enabled=enableAll.Enabled=disableAll.Enabled=accepting;
         }
 
+        // A consulta periódica e a de início usam a mesma fila. A rede nunca bloqueia o jogo.
+        void CheckLicense(bool force=false)
+        {
+            if(licenseCheck!=null && !licenseCheck.IsCompleted) return;
+            bool retry=license.Unavailable;
+            if(retry!=retryingLicense) {
+                retryingLicense=retry;
+                Tell(retry?"Servidor de licenças indisponível. A sessão continua ativa enquanto o Vigia tenta reconectar.":
+                    "Conexão restabelecida. Licença confirmada.");
+            }
+            if(license.NeedsCheck || (force && !retry))
+                licenseCheck=Task.Run(()=>license.Refresh(force));
+        }
+
         void TickUi()
         {
             if(license!=null && !closing) {
                 if(!license.Active) {
                     if(showingUpdate) { Stop(); return; }
-                    LicenseError=license.Problem??"A sessão expirou. Valide a chave novamente.";
+                    LicenseError=license.Problem;
                     NextSession=null;
                     Close();
                     return;
                 }
-                if((licenseCheck==null || licenseCheck.IsCompleted) && license.NeedsCheck)
-                    licenseCheck=license.Refresh();
+                CheckLicense();
             }
             // As consultas continuam enquanto a pergunta está aberta, sem inspecionar o jogo.
             if(awaitingReadingChoice) { OfferUpdate(); return; }

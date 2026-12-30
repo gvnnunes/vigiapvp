@@ -21,28 +21,45 @@ namespace Vigia
         const string Invalid="Chave inválida ou desativada. Confira a chave ou fale com o administrador.";
         const string Forbidden="O servidor bloqueou o acesso à API (HTTP 403). A chave não pôde ser verificada.";
         const string HttpsRequired="A API não reconheceu a conexão HTTPS. Peça ao administrador para conferir a configuração do servidor.";
-        const string Unavailable="Não foi possível validar a licença no servidor. Confira a conexão e tente novamente.";
+        const string Offline="Não foi possível validar a licença no servidor. Confira a conexão e tente novamente.";
+        internal const int RetrySeconds=15;
+        const long RefreshMs=60000, RetryMs=RetrySeconds*1000L;
+
+        // O relógio, a próxima tentativa e a recusa são publicados juntos para a interface e o monitor.
+        sealed class Validation
+        {
+            internal readonly long Verified,RetryAt;
+            internal readonly string Problem;
+            internal Validation(long verified=-1,long retryAt=-1,string problem=null)
+            {
+                Verified=verified; RetryAt=retryAt; Problem=problem;
+            }
+        }
+
         readonly HttpClient http;
         readonly string path;
         readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);
         readonly ConcurrentDictionary<string,bool> names=new ConcurrentDictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
-        readonly Stopwatch elapsed=Stopwatch.StartNew();
-        long verified=-1;
-        volatile string problem;
+        readonly Func<long> now;
+        volatile Validation state=new Validation();
         string key;
-        internal string Problem { get { return problem; } }
-        internal bool Active {
+        internal string Problem { get { return state.Problem; } }
+        internal bool Unavailable { get { return state.RetryAt>=0; } }
+        // A confirmação vale só neste processo. A chave salva requer uma nova validação ao abrir.
+        internal bool Active { get { return state.Verified>=0; } }
+        internal bool NeedsCheck {
             get {
-                long last=Interlocked.Read(ref verified);
-                return last>=0 && problem==null && elapsed.ElapsedMilliseconds-last<90000;
+                var current=state;
+                if(current.Verified<0) return false;
+                if(current.RetryAt>=0) return now()>=current.RetryAt;
+                return now()-current.Verified>=RefreshMs || names.Any(p=>!p.Value);
             }
         }
-        internal bool NeedsCheck {
-            get { return elapsed.ElapsedMilliseconds-Interlocked.Read(ref verified)>=60000 || names.Any(p=>!p.Value); }
-        }
 
-        internal LicenseSession(string folder,HttpMessageHandler transport=null)
+        internal LicenseSession(string folder,HttpMessageHandler transport=null,Func<long> clock=null)
         {
+            var elapsed=Stopwatch.StartNew();
+            now=clock??(()=>elapsed.ElapsedMilliseconds);
             path=Path.Combine(folder,"licenca.dat");
             http=new HttpClient(transport??new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) {
                 Timeout=TimeSpan.FromSeconds(10), MaxResponseContentBufferSize=8192
@@ -58,7 +75,7 @@ namespace Vigia
         }
         async Task<string> Submit(string value,string[] batch)
         {
-            string failure=Unavailable;
+            string failure=Offline;
             try {
                 var json=new JavaScriptSerializer {MaxJsonLength=32768,RecursionLimit=5};
                 var payload=json.Serialize(new { chave=value,personagens=batch });
@@ -77,7 +94,7 @@ namespace Vigia
                     var result=json.DeserializeObject(text) as Dictionary<string,object>;
                     object ok,code;
                     if(result==null || !result.TryGetValue("valida",out ok) || !(ok is bool)) return failure;
-                    if((bool)ok) return response.StatusCode==HttpStatusCode.OK ? null : failure;
+                    if((bool)ok) return response.StatusCode==HttpStatusCode.OK && !result.ContainsKey("erro") ? null : failure;
                     if(result.TryGetValue("erro",out code)) {
                         if((code as string)=="chave_invalida") return Invalid;
                         if((code as string)=="https_obrigatorio") return HttpsRequired;
@@ -86,22 +103,31 @@ namespace Vigia
                 }
             } catch(Exception) { return failure; }
         }
+        void RecordFailure(string error,long verified)
+        {
+            // Só o código chave_invalida gera Invalid. O texto recebido do servidor nunca é usado.
+            state=error==Invalid ? new Validation(problem:Invalid) : new Validation(verified,now()+RetryMs);
+        }
         internal async Task<string> Activate(string value)
         {
-            value=(value??"").Trim().ToUpperInvariant();
-            if(!Regex.IsMatch(value,@"\AVIGIA-(?:[0-9A-F]{8}-){3}[0-9A-F]{8}\z"))
-                return "Confira o formato da chave. Cole a chave inteira, incluindo VIGIA e os hífens.";
-            string error=await Submit(value,new string[0]).ConfigureAwait(false);
-            if(error!=null) return error;
-            if(SavedKey()!=value) {
-                try {
-                    byte[] secret=ProtectedData.Protect(Encoding.UTF8.GetBytes(value),Purpose,DataProtectionScope.CurrentUser);
-                    Preferences.WriteAtomic(path,Convert.ToBase64String(secret));
-                } catch(Exception) { return "Não foi possível salvar a licença no perfil do Windows."; }
-            }
-            key=value;
-            Interlocked.Exchange(ref verified,elapsed.ElapsedMilliseconds);
-            return null;
+            await gate.WaitAsync().ConfigureAwait(false);
+            try {
+                state=new Validation();
+                value=(value??"").Trim().ToUpperInvariant();
+                if(!Regex.IsMatch(value,@"\AVIGIA-(?:[0-9A-F]{8}-){3}[0-9A-F]{8}\z"))
+                    return "Confira o formato da chave. Cole a chave inteira, incluindo VIGIA e os hífens.";
+                string error=await Submit(value,new string[0]).ConfigureAwait(false);
+                if(error!=null) { RecordFailure(error,-1); return error; }
+                if(SavedKey()!=value) {
+                    try {
+                        byte[] secret=ProtectedData.Protect(Encoding.UTF8.GetBytes(value),Purpose,DataProtectionScope.CurrentUser);
+                        Preferences.WriteAtomic(path,Convert.ToBase64String(secret));
+                    } catch(Exception) { return "Não foi possível salvar a licença no perfil do Windows."; }
+                }
+                key=value;
+                state=new Validation(now());
+                return null;
+            } finally { gate.Release(); }
         }
 
         // O OCR só enfileira os nomes incluídos. A rede nunca ocupa a thread que opera o jogo.
@@ -111,15 +137,20 @@ namespace Vigia
         }
         internal async Task<bool> Refresh(bool force=false)
         {
+            var before=state;
             await gate.WaitAsync().ConfigureAwait(false);
             try {
                 if(!Active) return false;
-                if(!force && !NeedsCheck) return true;
+                // Até uma solicitação manual respeita a espera e reaproveita a consulta em andamento.
+                if(!NeedsCheck && (!force || Unavailable || before!=state)) return Active;
                 string[] batch=names.Where(p=>!p.Value).Take(64).Select(p=>p.Key).ToArray();
                 string error=await Submit(key,batch).ConfigureAwait(false);
-                if(error!=null) { problem=error; return false; }
+                if(error!=null) {
+                    RecordFailure(error,state.Verified);
+                    return Active;
+                }
                 foreach(string name in batch) names[name]=true;
-                Interlocked.Exchange(ref verified,elapsed.ElapsedMilliseconds);
+                state=new Validation(now());
                 return true;
             } finally { gate.Release(); }
         }

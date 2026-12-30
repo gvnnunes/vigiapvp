@@ -38,8 +38,69 @@ namespace Vigia
         {
             Click((Button)form.AcceptButton);
         }
+        static Timer Reconnect(ActivationForm form)
+        {
+            return (Timer)typeof(ActivationForm).GetField("reconnect",Private).GetValue(form);
+        }
+        static void Tick(Timer timer)
+        {
+            typeof(Timer).GetMethod("OnTick",Private).Invoke(timer,new object[] { EventArgs.Empty });
+        }
+        static void CheckOutages()
+        {
+            int calls=0;
+            bool sameKey=true;
+            using(var form=new ActivationForm("example.test",Saved,key=>{
+                sameKey&=key==Saved;
+                return Task.FromResult(++calls<3?"HTTP 503":null);
+            },unavailable:()=>true)) {
+                Check(form.AcceptButton==null && form.ClientSize.Height<Retry(form).Top,
+                    "iniciar com chave salva sem exibir a caixa de ativação");
+                Start(form);
+                var timer=Reconnect(form);
+                Check(timer.Enabled && timer.Interval==15000 && form.DialogResult==DialogResult.None &&
+                    form.CancelButton.DialogResult==DialogResult.Cancel && !Retry(form).Enabled &&
+                    form.Controls.OfType<Label>().Any(l=>l.Text=="Aguardando o servidor"),
+                    "aguardar a API sem solicitar a chave nem liberar acesso");
+                Tick(timer);
+                Check(timer.Enabled && calls==2 && Input(form).ReadOnly && form.AcceptButton==null,
+                    "reagendar em caso de indisponibilidade prolongada");
+                Tick(timer);
+                Check(sameKey && calls==3 && !timer.Enabled && form.DialogResult==DialogResult.OK,
+                    "usar automaticamente a mesma chave quando o servidor voltar");
+            }
+            calls=0;
+            string sent=null;
+            using(var form=new ActivationForm("example.test",null,key=>{
+                sent=key;
+                return Task.FromResult(++calls==1?"Sem conexão":"Chave revogada");
+            },unavailable:()=>calls==1)) {
+                Start(form);
+                Input(form).Text=NewKey;
+                Submit(form);
+                var timer=Reconnect(form);
+                Check(timer.Enabled && form.AcceptButton==null && calls==1,"esperar na primeira ativação");
+                Tick(timer);
+                Check(calls==2 && sent==NewKey && !timer.Enabled && form.DialogResult==DialogResult.None &&
+                    !Input(form).ReadOnly && form.AcceptButton==Retry(form) && form.ClientSize.Height>Retry(form).Bottom,
+                    "uma rejeição explícita encerra as tentativas e permite nova chave");
+            }
+            calls=0;
+            using(var form=new ActivationForm("example.test",Saved,key=>{
+                calls++;
+                return Task.FromResult("Falha");
+            },unavailable:()=>true)) {
+                Start(form);
+                var timer=Reconnect(form);
+                typeof(Form).GetMethod("OnFormClosing",Private).Invoke(form,
+                    new object[]{new FormClosingEventArgs(CloseReason.UserClosing,false)});
+                Tick(timer);
+                Check(!timer.Enabled && calls==1,"cancelar a espera sem novas consultas após sair");
+            }
+        }
         [STAThread] static void Main()
         {
+            CheckOutages();
             int calls=0;
             using(var form=new ActivationForm("example.test",null,key=>{
                 calls++;
@@ -111,7 +172,7 @@ namespace Vigia
                 Check(blocked && calls==1 && pending.DialogResult==DialogResult.OK,
                     "recuperar a sessão com a chave salva e bloquear envios duplicados");
             }
-            Console.WriteLine("ActivationForm: chave salva, validação e nova tentativa OK.");
+            Console.WriteLine("ActivationForm: espera, recuperação automática, recusa e cancelamento OK.");
         }
     }
 }

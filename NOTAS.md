@@ -1,3 +1,3 @@
-- Ao abrir o Vigia, você também pode escolher se quer ler os personagens.
-- Na abertura normal, a leitura identifica os personagens e confere o PvP sem ligar o bot.
-- Se escolher “Agora não”, você pode usar “Ler personagens” mais tarde.
+- Se o servidor de licenças ficar indisponível, o Vigia mantém a sessão já validada e o bot continua funcionando sem pedir a chave de novo.
+- O Vigia tenta reconectar em segundo plano a cada 15 segundos e envia os nomes pendentes quando o servidor volta.
+- Ao abrir o aplicativo, se o servidor estiver fora do ar, o Vigia aguarda e tenta validar a chave salva automaticamente.
