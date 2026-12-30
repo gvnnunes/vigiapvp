@@ -54,6 +54,30 @@ namespace Vigia
                     "adiar por botão ou Esc");
             }
         }
+        static void CheckAfterInstall()
+        {
+            using(var form=new MainForm(null,AppDomain.CurrentDomain.BaseDirectory) {Opacity=0, ShowInTaskbar=false})
+            using(var news=new UpdateForm("1.0.5","1.0.8","- Novidades") {Opacity=0}) {
+                var pulse=(System.Windows.Forms.Timer)typeof(MainForm).GetField("pulse",Private).GetValue(form);
+                form.Shown+=delegate { pulse.Stop(); };
+                form.Show();
+                Application.DoEvents();
+                form.WindowState=FormWindowState.Minimized;
+                form.Hide();
+                bool restored=false;
+                int shown=0;
+                news.Shown+=delegate {
+                    shown++;
+                    restored=news.Owner==form && news.Modal && news.ContainsFocus && form.Visible &&
+                        form.WindowState==FormWindowState.Normal && !news.TopMost;
+                    news.DialogResult=DialogResult.OK;
+                };
+                form.DisplayNews(news);
+                Check(restored && shown==1,"restaurar o Vigia antes do único modal pós-atualização");
+                Check(form.Visible && form.Enabled && form.ContainsFocus && form.WindowState==FormWindowState.Normal &&
+                    !form.TopMost && !news.Visible,"retornar à janela principal após as novidades");
+            }
+        }
         static RestartInfo Simulate(bool active)
         {
             using(var form=new MainForm(null,AppDomain.CurrentDomain.BaseDirectory))
@@ -102,6 +126,7 @@ namespace Vigia
                     saved.Removed[0].Key==null,"nome salvo com jogo fechado");
                 CheckDialog(false);
                 CheckDialog(true);
+                CheckAfterInstall();
                 CheckChoice(null,true,"Identify");
                 CheckChoice(null,false,null);
                 CheckChoice(null,true,null,opening:false);

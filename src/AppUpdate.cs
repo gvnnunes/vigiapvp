@@ -14,6 +14,7 @@ namespace Vigia
         internal static readonly Version Current=ThreeParts(typeof(AppUpdate).Assembly.GetName().Version);
         readonly string executable,receipt;
         string backup,installedDigest,previousDigest;
+        internal bool RestartAfterInstall { get { return installedDigest!=null; } }
 
         internal AppUpdate(string executablePath,string dataFolder)
         {
@@ -107,6 +108,7 @@ namespace Vigia
                 } finally { DeleteIfPossible(copy); }
                 DeleteIfPossible(backup);
                 DeleteIfPossible(receipt);
+                installedDigest=null;
                 return true;
             } catch(Exception) { return false; }
         }

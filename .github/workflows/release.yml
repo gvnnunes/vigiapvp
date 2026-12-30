@@ -32,14 +32,21 @@ jobs:
           if ("v$($version.ToString(3))" -cne $env:GITHUB_REF_NAME -or $version.Revision -ne 0) {
             throw 'A tag precisa corresponder à versão compilada em src/Version.cs.'
           }
-          if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath ./NOTAS.md -Raw))) {
-            throw 'Preencha NOTAS.md antes de publicar.'
+          # O executável inclui o histórico. O GitHub publica apenas a primeira seção.
+          $history = Get-Content -LiteralPath ./NOTAS.md -Raw -Encoding utf8
+          $sections = $history -split '(?m)^## ', 3
+          $heading, $notes = $sections[1] -split '\r?\n', 2
+          if ($sections[0] -or "v$heading" -cne $env:GITHUB_REF_NAME -or [string]::IsNullOrWhiteSpace($notes)) {
+            throw 'A primeira seção de NOTAS.md deve conter as notas da versão indicada pela tag.'
           }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'VigiaPvP-notas.md'
+          Set-Content -LiteralPath $notesFile -Value $notes.Trim() -Encoding utf8NoBOM
           Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256
       - name: Publicar executável e notas
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" ./VigiaPvP.exe --verify-tag --title "Vigia PvP $env:GITHUB_REF_NAME" --notes-file ./NOTAS.md
+          $notesFile = Join-Path $env:RUNNER_TEMP 'VigiaPvP-notas.md'
+          gh release create "$env:GITHUB_REF_NAME" ./VigiaPvP.exe --verify-tag --title "Vigia PvP $env:GITHUB_REF_NAME" --notes-file $notesFile
           if ($LASTEXITCODE) { throw 'Falha na publicação da versão.' }

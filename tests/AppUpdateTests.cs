@@ -48,7 +48,8 @@ namespace Vigia
             Check(Hash(running)==oldHash,"manter o executável original em caso de falha");
             release.Sha256=original;
             update.Commit(candidate,release,previous);
-            Check(Hash(running)==original && update.Rollback() && Hash(running)==oldHash,
+            Check(Hash(running)==original && update.RestartAfterInstall && update.Rollback() &&
+                !update.RestartAfterInstall && Hash(running)==oldHash,
                 "restaurar o aplicativo após falha ao reiniciar");
             File.Copy(source,candidate);
             update.Commit(candidate,release,previous);

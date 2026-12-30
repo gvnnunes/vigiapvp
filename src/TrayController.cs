@@ -65,9 +65,12 @@ namespace Vigia
             if(form.IsDisposed || restoring) return;
             restoring=true;
             try {
-                if(!form.Visible || form.WindowState==FormWindowState.Minimized)
-                    form.WindowState=previous;
-                form.Show();
+                // O Windows pode conservar o estado minimizado do handle quando
+                // a janela está oculta. Exibi-la antes de restaurar o tamanho.
+                bool hidden=!form.Visible;
+                if(hidden) form.Show();
+                if(hidden || form.WindowState==FormWindowState.Minimized) form.WindowState=previous;
+                form.BringToFront();
                 form.Activate();
                 tray.Visible=false;
             } finally { restoring=false; }

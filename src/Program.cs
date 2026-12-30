@@ -11,6 +11,8 @@ namespace Vigia
     internal static class Program
     {
         internal const string RestoreSignal=@"Local\VigiaPvP-AesirTale-Abrir";
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processId);
         [STAThread] static void Main()
         {
             bool first;
@@ -43,9 +45,6 @@ namespace Vigia
                         using(var activation=new ActivationForm(LicenseSession.Endpoint.Host,license.SavedKey(),
                             license.Activate,error,()=>license.Unavailable))
                             if(activation.ShowDialog()!=DialogResult.OK || !license.Active) return;
-                        updates.ShowInstalled(AppUpdate.Current,delegate(string oldVersion,string newVersion,string notes) {
-                            using(var dialog=new UpdateForm(oldVersion,newVersion,notes)) dialog.ShowDialog();
-                        });
                         using(var form=new MainForm(previous,profile,license,updates,opening:error==null)) {
                             Application.Run(form);
                             next=form.NextSession;
@@ -59,13 +58,20 @@ namespace Vigia
             }
             // A instância nova só pode abrir depois que a anterior liberar o mutex e a bandeja.
             if(next!=null) {
+                System.Diagnostics.Process process;
                 try {
                     var start=next.StartInfo(executable);
-                    using(var process=System.Diagnostics.Process.Start(start)) { }
+                    process=System.Diagnostics.Process.Start(start);
                 } catch(Exception e) {
                     MessageBox.Show(updates.Rollback()?"O Vigia não reiniciou. A versão anterior foi restaurada. Abra o aplicativo novamente.":
                         "Não foi possível reiniciar o Vigia. Abra o aplicativo novamente.\n"+e.Message,
                         "Vigia PvP",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                    return;
+                }
+                using(process) {
+                    // Permissão apenas para a instância recém-instalada. A decisão
+                    // de conceder foco cabe ao Windows e não afeta a instalação.
+                    if(updates.RestartAfterInstall && process!=null) AllowSetForegroundWindow(process.Id);
                 }
             }
         }
@@ -257,6 +263,11 @@ namespace Vigia
             pulse.Interval=85;
             pulse.Tick+=delegate { TickUi(); };
             Shown+=delegate {
+                // A janela principal precisa existir antes das novidades. O recibo
+                // também identifica atualizações iniciadas pelas versões antigas.
+                if(updates!=null && license!=null && license.Active)
+                    updates.ShowInstalled(AppUpdate.Current,ShowNews);
+                if(IsDisposed || closing) return;
                 pulse.Start();
                 UpdateBanner();
                 if(license==null || !license.Active) return;
@@ -275,6 +286,21 @@ namespace Vigia
                 Launch(job.Value);
             };
             ResumeLayout(false);
+        }
+        void ShowNews(string previous,string current,string notes)
+        {
+            using(var dialog=new UpdateForm(previous,current,notes)) DisplayNews(dialog);
+        }
+        internal void DisplayNews(UpdateForm dialog)
+        {
+            showingUpdate=true;
+            try {
+                tray.Restore();
+                dialog.ShowDialog(this);
+            } finally {
+                showingUpdate=false;
+                if(!IsDisposed && !closing) tray.Restore();
+            }
         }
         static Work? InitialWork(RestartInfo previous,bool opening,Func<bool,bool> confirm)
         {

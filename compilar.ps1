@@ -11,6 +11,7 @@ $ref += @('UIAutomationClient','UIAutomationTypes','WindowsBase') |
     ForEach-Object { "/r:$fx\WPF\$_.dll" }
 # Os caminhos de /resource sao relativos ao projeto. O csc trata a virgula como separador.
 $flags = @('/nologo','/langversion:5','/codepage:65001','/optimize+','/platform:x64',
+    '/resource:NOTAS.md,Vigia.NOTAS.md',
     '/resource:assets\fonts\PlusJakartaSans-ExtraBold.ttf,Vigia.digits.ttf',
     '/resource:assets\fonts\OFL-PlusJakartaSans.txt,Vigia.OFL-PlusJakartaSans.txt',
     '/resource:assets\vigia.ico,Vigia.vigia.ico',

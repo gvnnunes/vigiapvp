@@ -28,12 +28,48 @@ namespace Vigia
         {
             return Page(form,"offer").Controls.OfType<Label>().Any(l=>l.Text.Contains(text));
         }
+        static RichTextBox Details(UpdateForm form)
+        {
+            return Page(form,"offer").Controls.OfType<Panel>().SelectMany(p=>p.Controls.OfType<RichTextBox>()).Single();
+        }
+        static void History()
+        {
+            var samples=ReleaseNotes.Between("1.0.8","1.0.11","- Final",
+                "## 1.0.8\n- Anterior\n## 1.0.9\r\n- Nove\r\n## 1.0.10\n- Dez\n"+
+                "## 1.0.10\n- Repetida\n## 1.0.11\n- Local\n## 1.0.12\n- Futura");
+            Check(samples.Select(v=>v.Value).SequenceEqual(new[]{"- Final","- Dez","- Nove"}),
+                "intervalo de versões, ordem numérica e sem duplicatas");
+            var history=ReleaseNotes.Installed("1.0.0","1.0.8","");
+            Check(history.Count==8 && history.All(v=>!String.IsNullOrWhiteSpace(v.Value)) &&
+                history[0].Key==new Version(1,0,8) && history[7].Key==new Version(1,0,1),
+                "histórico incorporado, sem depender da conexão");
+            using(var form=new UpdateForm("1.0.5","1.0.8","- Um reinício\nhttps://example.test/privado")) {
+                var notes=Details(form);
+                string text=notes.Text.Replace("\r","");
+                Check(text.StartsWith("Versão 1.0.8\n•  Um reinício") &&
+                    text.IndexOf("Versão 1.0.7")>0 && text.IndexOf("Versão 1.0.6")>text.IndexOf("Versão 1.0.7") &&
+                    !text.Contains("Versão 1.0.5") && !text.Contains("https") && text.Contains("30 segundos") &&
+                    text.Contains("mapa expandido") && HasText(form,"3 versões"),"um resumo do salto com todas as notas");
+                Check(notes.SelectionStart==0 && notes.ReadOnly && !notes.DetectUrls &&
+                    notes.ScrollBars==RichTextBoxScrollBars.Vertical && !form.ShowInTaskbar &&
+                    form.StartPosition==FormStartPosition.CenterParent,"resumo rolável no topo, na janela do Vigia");
+                notes.Select(text.IndexOf("Versão 1.0.7"),1);
+                Check(notes.SelectionFont.Bold && notes.SelectionColor!=notes.ForeColor,"títulos destacados");
+                notes.Select(text.IndexOf("30 segundos"),1);
+                Check(!notes.SelectionFont.Bold,"corpo das notas com peso normal");
+            }
+            using(var form=new UpdateForm("1.0.7","1.0.8","- Um reinício"))
+                Check(Details(form).Text=="•  Um reinício","atualização simples sem repetir título");
+            using(var form=new UpdateForm("1.0.5","1.0.8","- Última",(p,t)=>Task.FromResult<string>(null)))
+                Check(Details(form).Text=="•  Última","oferta antes da instalação usa só a versão publicada");
+        }
 
         [STAThread] static void Main()
         {
+            History();
             using(var form=new UpdateForm("1.0","1.1","- Uma mudança\r\n\r\n• Outra mudança\nTexto & <b>\nhttps://example.test/teste\nGitHub")) {
                 var offer=Page(form,"offer");
-                var notes=offer.Controls.OfType<Panel>().SelectMany(p=>p.Controls.OfType<RichTextBox>()).Single();
+                var notes=Details(form);
                 Check(notes.ReadOnly && !notes.DetectUrls && notes.ScrollBars==RichTextBoxScrollBars.Vertical,
                     "notas somente para leitura, roláveis e sem links automáticos");
                 Check(notes.Text.Replace("\r","")=="•  Uma mudança\n\n•  Outra mudança\n•  Texto & <b>",

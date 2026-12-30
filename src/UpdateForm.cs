@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -29,10 +30,16 @@ namespace Vigia
             bool installed=install==null;
             if(Technical(currentVersion)) currentVersion="—";
             if(Technical(newVersion)) newVersion="—";
+            var versions=installed?ReleaseNotes.Installed(currentVersion,newVersion,notes):null;
+            bool grouped=installed && versions.Count>1;
             SuspendLayout();
             Text=installed?"Vigia PvP • Novidades":"Vigia PvP • Atualização";
             FormBorderStyle=FormBorderStyle.FixedDialog;
-            StartPosition=FormStartPosition.CenterScreen;
+            StartPosition=installed?FormStartPosition.CenterParent:FormStartPosition.CenterScreen;
+            if(installed) {
+                ShowInTaskbar=false;
+                Shown+=delegate { BringToFront(); Activate(); };
+            }
             MaximizeBox=MinimizeBox=false;
             BackColor=Bg; ForeColor=Ink;
             Font=new Font("Segoe UI",10f);
@@ -51,7 +58,8 @@ namespace Vigia
             Disposed+=delegate { image.Dispose(); icon.Dispose(); };
             Caption(offer,"VIGIA PVP",91,19,473,20,9f,Mint,true);
             Caption(offer,installed?"Atualização concluída":"Atualização disponível",89,37,475,38,17f,Ink,true);
-            Caption(offer,installed?"Você já está usando a versão "+newVersion+".":
+            Caption(offer,grouped?"Da versão "+currentVersion+" para a "+newVersion+"   •   "+versions.Count+" versões incluídas":
+                installed?"Você já está usando a versão "+newVersion+".":
                 "Versão atual   "+currentVersion+"      →      Nova versão   "+newVersion,
                 28,82,536,25,10f,Dim);
 
@@ -60,14 +68,15 @@ namespace Vigia
             offer.Controls.Add(card);
             Caption(card,"O que mudou",16,11,502,26,11f,Mint,true);
             var details=new RichTextBox {
-                AccessibleName="Novidades da versão "+newVersion,
+                AccessibleName=grouped?"Novidades de cada versão instalada":"Novidades da versão "+newVersion,
                 ReadOnly=true,Multiline=true,WordWrap=true,DetectUrls=false,
                 BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.Vertical,
-                BackColor=Surface,ForeColor=Ink,Font=new Font("Segoe UI",10.5f),
-                Text=FormatNotes(notes)
+                BackColor=Surface,ForeColor=Ink,Font=new Font("Segoe UI",10.5f)
             };
             details.SetBounds(16,47,505,card.Height-61);
             card.Controls.Add(details);
+            if(grouped) ShowVersions(details,versions);
+            else details.Text=FormatNotes(installed && versions.Count==1?versions[0].Value:notes);
             primary=ActionButton(installed?"Entendi":"Atualizar e reiniciar",installed?368:212,
                 installed?196:352,Mint,Bg,0);
             AcceptButton=primary;
@@ -100,6 +109,24 @@ namespace Vigia
             }
             ActiveControl=primary;
             ResumeLayout(true);
+        }
+
+        static void ShowVersions(RichTextBox details,List<KeyValuePair<Version,string>> versions)
+        {
+            using(var title=new Font(details.Font,FontStyle.Bold)) {
+                foreach(var version in versions) {
+                    if(details.TextLength>0) details.AppendText("\n\n");
+                    int start=details.TextLength;
+                    string heading="Versão "+version.Key.ToString(3);
+                    details.AppendText(heading+"\n"+FormatNotes(version.Value));
+                    details.Select(start,heading.Length);
+                    details.SelectionFont=title;
+                    details.SelectionColor=Mint;
+                    details.Select(details.TextLength,0);
+                }
+            }
+            details.Select(0,0);
+            details.ScrollToCaret();
         }
 
         // As notas vêm do servidor. Manter somente o texto destinado ao jogador.
