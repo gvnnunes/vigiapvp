@@ -1,2 +1,3 @@
-- Quando o mapa expandido esconde o botão PvP, o Vigia usa a tecla M para voltar ao minimapa e procura o botão novamente.
-- A verificação funciona por janela durante a leitura dos personagens, o monitoramento e os comandos de PvP. O Vigia confere a imagem e o foco antes de enviar a tecla.
+- O mapa fica aberto durante o monitoramento. O Vigia só usa M quando precisa ler o painel de um personagem, inclusive para conferir uma possível morte, ou ativar ou desativar o PvP.
+- Ao ligar o bot, o Vigia aproveita leituras completas feitas nos últimos 30 segundos na mesma sessão. Se o log mudou ou houver dúvida sobre uma janela, o Vigia confere novamente os painéis afetados.
+- A contagem para reativar o PvP continua enquanto o mapa estiver aberto.

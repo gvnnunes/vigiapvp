@@ -291,7 +291,8 @@ namespace Vigia
         {
             const string readHelp="Atualiza os nomes e o estado do PvP na lista.\n"+
                 "O Vigia alterna as janelas e usa o mouse para abrir\n"+
-                "os painéis do jogo sem ativar ou desativar o PvP.";
+                "os painéis do jogo sem ativar ou desativar o PvP.\n"+
+                "Se o mapa cobrir o botão PvP, usa M para recolhê-lo.";
             const string restartHelp="Reabre o Vigia com as mesmas configurações e\n"+
                 "pergunta se você quer ler os personagens.\n"+
                 "Se o bot estava ligado, a leitura retoma a proteção.\n"+
@@ -530,7 +531,7 @@ namespace Vigia
                     if(!ocr.Ready) { message=ocr.Status; return; }
                     var guard=new Guard(new Desktop(token,w=>license.Active && board.Included(w)),ocr,Tell,s=>message=s,token,board);
                     if(job==Work.Protect) {
-                        Tell("Bot ligado. Lendo o painel de cada jogo.");
+                        Tell("Bot ligado. Conferindo as janelas do jogo.");
                         running=true;
                         guard.Run(ManualRequest,delegate { Interlocked.Exchange(ref requested,0); },
                             delegate { return Interlocked.CompareExchange(ref requested,0,ReadCommand)==ReadCommand; },timer,()=>pendingTarget);
@@ -567,7 +568,9 @@ namespace Vigia
                     foreach(Client client in clients) {
                         if(capturedSession!=Volatile.Read(ref session)) return;
                         using(Bitmap frame=desktop.Grab(client,true)) {
-                            var mode=frame==null?Ring.Unknown:Reading.ColorOf(frame,Vision.FindHud(frame));
+                            var hud=Vision.FindHud(frame);
+                            if(hud.IsEmpty && Vision.IsMapExpanded(frame)) continue;
+                            var mode=Reading.ColorOf(frame,hud);
                             if(capturedSession!=Volatile.Read(ref session)) return;
                             board.Observe(client,null,mode,null,true);
                         }

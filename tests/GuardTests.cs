@@ -59,14 +59,14 @@ namespace Vigia
             internal sealed class Window
             {
                 public bool Board, Modal, Off, Expanded, HideHud, Stuck, CollapseBeforeCheck;
-                public int Hits, Yes, MapChecks, MapKeys, ClosingFrames;
+                public int Clicks, Hits, Yes, MapChecks, MapKeys, ClosingFrames;
             }
             internal readonly Window[] win={null,new Window(),new Window(),new Window {Off=true},new Window()};
-            public bool died, WrongQuestion, ReplaceButton, HideFirstName;
+            public bool died, WrongQuestion, ReplaceButton, HideFirstName, ShowNotice;
             public string Root;
             public Action OnTick;
             public int ClientCount=4;
-            public List<Client> Clients() { return Enumerable.Range(1,ClientCount).Select(i=>new Client{Pid=i,Hwnd=(IntPtr)i,Root=Root}).ToList(); }
+            public List<Client> Clients() { return Enumerable.Range(1,ClientCount).Select(i=>new Client{Pid=i,Hwnd=(IntPtr)i,Root=Root,Started=1000+i}).ToList(); }
             public bool MissFirst;
             public int[] FocusCount=new int[5];
             public bool Focus(Client w) {
@@ -171,6 +171,8 @@ namespace Vigia
                         }
                     }
                     if(v.Expanded) DrawMap(g,b.Width,b.Height);
+                    if(ShowNotice && !v.Board && w.Pid==1)
+                        g.DrawString("Fulano derrotou ArrobaTodos",font,Brushes.White,190,80);
                     if(v.Modal) {
                         g.FillRectangle(Brushes.Black,210,218,380,164);
                         string verb=v.Off!=WrongQuestion?"ativar":"desativar";
@@ -185,6 +187,7 @@ namespace Vigia
             {
                 Point p=Reading.Center(box);
                 var v=win[w.Pid];
+                v.Clicks++;
                 if (v.Modal && new Rectangle(308,300,57,40).Contains(p)) {
                     v.Modal=false; v.Board=false; v.Yes++; v.Off=!v.Off;
                 } else if(v.Board && new Rectangle(450,89,30,30).Contains(p)) v.Board=false;
@@ -221,6 +224,7 @@ namespace Vigia
             var fake=new Fake {Root=Path.GetTempPath(),ClientCount=1};
             var board=new Board();
             var first=fake.win[1];
+            first.Off=true;
             first.Expanded=true;
             first.ClosingFrames=2;
             using(var stop=new CancellationTokenSource()) {
@@ -232,10 +236,26 @@ namespace Vigia
                 Check(first.MapKeys==1 && !first.Expanded && board.Players().Single().Name=="ArrobaTodos" &&
                     first.Hits==0,"identificar após aguardar o retorno das espadas sem alterar o PvP");
                 first.Expanded=true;
-                fake.OnTick=delegate { stop.Cancel(); };
-                guard.Run();
-                Check(first.MapKeys==2 && !first.Expanded && first.Hits==0,
-                    "monitor percebe quando o mapa é expandido de novo");
+                int focus=fake.FocusCount[1], clicks=first.Clicks, ticks=0;
+                bool read=false;
+                bool? activate=null;
+                fake.OnTick=delegate {
+                    if(++ticks==1) {
+                        Check(first.Expanded && first.MapChecks==1 && first.MapKeys==1 &&
+                            fake.FocusCount[1]==focus && first.Clicks==clicks,
+                            "monitoramento passivo preserva mapa, foco e mouse");
+                        read=true;
+                    } else if(ticks==2) {
+                        Check(!read && !first.Expanded && first.MapKeys==2 && first.Hits==0 &&
+                            first.Off && first.Clicks>clicks,"leitura solicitada recolhe o mapa sem alterar PvP");
+                        first.Expanded=true;
+                        activate=true;
+                    } else stop.Cancel();
+                };
+                guard.Run(()=>activate,delegate { activate=null; },
+                    delegate { bool requested=read; read=false; return requested; });
+                Check(!activate.HasValue && first.MapKeys==3 && !first.Expanded && first.Hits==1 &&
+                    fake.Active(1),"ativação solicitada recolhe o mapa reaberto");
             }
 
             var games=new Fake();
@@ -264,6 +284,18 @@ namespace Vigia
             new Guard(race,ocr,s=>{},s=>{},CancellationToken.None).Manual(false);
             Check(race.win[1].MapChecks==1 && race.win[1].MapKeys==0 && !race.Active(1),
                 "se o mapa fechar antes da tecla, não reabrir e prosseguir com a leitura");
+
+            var visual=new Fake {Root=Path.GetTempPath(),ClientCount=1};
+            using(var stop=new CancellationTokenSource()) {
+                var guard=new Guard(visual,ocr,s=>{},s=>{},stop.Token);
+                guard.Identify();
+                visual.win[1].Expanded=true;
+                visual.died=visual.ShowNotice=true;
+                visual.OnTick=delegate { stop.Cancel(); };
+                guard.Run();
+                Check(visual.win[1].MapKeys==1 && visual.Requests(1)==1 && !visual.Active(1),
+                    "aviso visual com mapa aberto e aumento do contador mesmo sem evento no log");
+            }
         }
 
         static void TestManual(ScreenText ocr)
@@ -435,6 +467,65 @@ namespace Vigia
             }
         }
 
+        static void TestResume(ScreenText ocr,string root,string file)
+        {
+            // A leitura e o botão Ligar usam instâncias diferentes do monitor.
+            var fake=new Fake { Root=root,ClientCount=2 };
+            var board=new Board();
+            new Guard(fake,ocr,s=>{},s=>{},CancellationToken.None,board).Identify();
+            int clicks=fake.win[1].Clicks+fake.win[2].Clicks;
+            fake.win[1].Expanded=true;
+            using(var stop=new CancellationTokenSource()) {
+                int tick=0;
+                fake.OnTick=delegate {
+                    if(++tick==1) {
+                        Check(fake.FocusCount[1]==1 && fake.FocusCount[2]==1 &&
+                            fake.win[1].Expanded && fake.win[1].MapKeys==0 &&
+                            fake.win[1].Clicks+fake.win[2].Clicks==clicks,
+                            "ligar após a leitura não repete cliques, foco ou atalho");
+                        fake.died=true;
+                        File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                            +"[Game][INFO] [sempre:passive_chamada] effect=39 vida=0 tick=800\r\n");
+                    } else stop.Cancel();
+                };
+                new Guard(fake,ocr,s=>{},s=>{},stop.Token,board).Run();
+                Check(fake.win[1].MapKeys==1 && !fake.Active(1) && !fake.Active(2) &&
+                    fake.Requests(1)==1 && fake.Confirmed(2)==1,
+                    "primeira morte com leitura reaproveitada desativa o grupo");
+            }
+            fake=new Fake {Root=root,ClientCount=2};
+            board=new Board();
+            new Guard(fake,ocr,s=>{},s=>{},CancellationToken.None,board).Identify();
+            fake.win[2].Off=true;
+            fake.ClientCount=3;
+            using(var stop=new CancellationTokenSource()) {
+                fake.OnTick=delegate { stop.Cancel(); };
+                new Guard(fake,ocr,s=>{},s=>{},stop.Token,board).Run();
+                Check(fake.FocusCount[1]==1 && fake.FocusCount[2]==2 && fake.FocusCount[3]==1 &&
+                    board.Players().Count==3 && board.Players()[1].Mode==Ring.Blue,
+                    "reler apenas a conta com estado alterado e a janela nova");
+            }
+            fake=new Fake {Root=root,ClientCount=1};
+            board=new Board();
+            new Guard(fake,ocr,s=>{},s=>{},CancellationToken.None,board).Identify();
+            fake.died=true;
+            File.AppendAllText(file,DateTime.Now.AddSeconds(-20).ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                +"[Game][INFO] [sempre:passive_chamada] effect=39 vida=0 tick=801\r\n");
+            using(var stop=new CancellationTokenSource()) {
+                int tick=0;
+                fake.OnTick=delegate {
+                    if(++tick==1) {
+                        Check(fake.FocusCount[1]==2,"morte durante a pausa exige nova referência");
+                        File.AppendAllText(file,DateTime.Now.ToString("[yyyy-MM-dd HH:mm:ss]",CultureInfo.InvariantCulture)
+                            +"[Game][INFO] [sempre:passive_chamada] effect=39 vida=0 tick=802\r\n");
+                    } else stop.Cancel();
+                };
+                new Guard(fake,ocr,s=>{},s=>{},stop.Token,board).Run();
+                Check(fake.Active(1) && fake.Requests(1)==0,
+                    "evento anterior à proteção não transforma morte PvE em PvP");
+            }
+        }
+
         static void TestLoop(ScreenText ocr)
         {
             string root=Path.Combine(Path.GetTempPath(),"vigia-test-"+Guid.NewGuid().ToString("N"));
@@ -442,6 +533,7 @@ namespace Vigia
             Directory.CreateDirectory(dir);
             File.WriteAllText(file,"");
             try {
+                TestResume(ocr,root,file);
                 using(var stop=new CancellationTokenSource()) {
                     var fake=new Fake { Root=root };
                     var loop=new Guard(fake,ocr,s=>{},s=>{},stop.Token);
@@ -498,12 +590,14 @@ namespace Vigia
                         switch(++ticks) {
                             case 1: requested=false; break;
                             case 2: Check(!fake.Active(1) && !fake.Active(2) && !fake.Active(3),
-                                "inativos antes do timer"); break;
+                                "inativos antes do timer"); fake.win[3].Expanded=true; break;
                             case 3: time=TimeSpan.FromSeconds(1799); break;
-                            case 4: Check(fake.Requests(3)==0 && timer.Status.EndsWith("00:00:01"),
-                                "sem ativar no penúltimo segundo"); time=TimeSpan.FromMinutes(30); break;
+                            case 4: Check(fake.Requests(3)==0 && timer.Status.EndsWith("00:00:01") &&
+                                fake.win[3].Expanded && fake.win[3].MapKeys==0,
+                                "manter mapa e contagem até o último segundo"); time=TimeSpan.FromMinutes(30); break;
                             case 5: Check(fake.Active(1) && fake.Active(2) && fake.Active(3),
-                                "reativar três personagens"); break;
+                                "reativar três personagens"); Check(fake.win[3].MapKeys==1,
+                                "recolher o mapa apenas ao reativar"); break;
                             default: stop.Cancel(); break;
                         }
                     };

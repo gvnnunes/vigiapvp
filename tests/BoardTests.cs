@@ -1,8 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
-using System.Threading;
 
 namespace Vigia
 {
@@ -14,11 +14,67 @@ namespace Vigia
             if(!condition) throw new InvalidOperationException(what);
             count++;
         }
+        static void TestPanels(string path)
+        {
+            Check(new DeathLog(path).Mark()==null,"log ausente não fornece referência");
+            File.WriteAllText(path,"vida=1\r\n");
+            var log=new DeathLog(path);
+            var mark=log.Mark();
+            var current=new DeathLog(path);
+            Check(mark!=null && mark.Matches(current),"mesmo log em outro monitor");
+            var b=new Board();
+            var w=new Client { Pid=42,Hwnd=(IntPtr)101,Started=100 };
+            var sample=new Sample { Name="Rosa",Ring=Ring.Blue,Count=21 };
+            b.Observe(w,sample.Name,sample.Ring);
+            Action save=()=>b.RememberPanel(w,sample,mark,Stopwatch.GetTimestamp());
+            sample.Feed.Add("RIVAL>ROSA");
+            b.RememberPanel(w,sample,mark,Stopwatch.GetTimestamp()-29L*Stopwatch.Frequency);
+            sample.Feed.Clear();
+            var saved=b.TakePanel(w,current);
+            Check(saved!=null && saved.Count==21 && saved.Feed.Contains("RIVAL>ROSA"),
+                "29 segundos e cópia independente dos avisos");
+            Check(b.TakePanel(w,current)==null,"aproveitar cada leitura uma vez");
+            b.RememberPanel(w,sample,mark,Stopwatch.GetTimestamp()-31L*Stopwatch.Frequency);
+            Check(b.TakePanel(w,current)==null,"expiração após 30 segundos");
+            sample.Count=null;
+            save();
+            Check(b.TakePanel(w,current)==null,"sem contador de mortes");
+            sample.Count=21;
+            save();
+            w.Started++;
+            Check(b.TakePanel(w,current)==null,"processo novo com mesmo PID e janela");
+            save();
+            b.Observe(w,null,Ring.Unknown,null,true);
+            b.Observe(w,null,Ring.Blue,null,true);
+            Check(b.TakePanel(w,current)==null,"incerteza seguida de recuperação do ícone");
+            save();
+            b.Record(w,sample.Name,false,true,Result.Inactive,false);
+            Check(b.TakePanel(w,current)==null,"comando invalida mesmo sem troca de modo");
+            save();
+            b.Sync(new List<Client>());
+            b.Observe(w,sample.Name,sample.Ring);
+            Check(b.TakePanel(w,current)==null,"janela fechada e reaberta");
+            save();
+            Check(b.Exclude(b.Players().Single()) && b.Restore(b.Removed().Single()),"retirar e reincluir");
+            b.Observe(w,sample.Name,sample.Ring);
+            Check(b.TakePanel(w,current)==null,"reinclusão exige outra leitura");
+            save();
+            File.WriteAllText(path,"vida=0\r\n");
+            var replaced=new DeathLog(path);
+            Check(!mark.Matches(replaced) && b.TakePanel(w,replaced)==null,
+                "conteúdo do log trocado sem alterar o tamanho");
+            File.AppendAllText(path,"vida=1\r\n");
+            log.Poll(DateTime.Now);
+            Check(!mark.Matches(log),"a marca não avança com a leitura do log");
+        }
         static int Main()
         {
             string folder=Path.Combine(Path.GetTempPath(),"VigiaRows-"+Guid.NewGuid().ToString("N"));
+            string path=Path.Combine(folder,"premium_client.txt");
             var journal=new Journal(folder);
             try {
+                Directory.CreateDirectory(folder);
+                TestPanels(path);
                 var b=new Board(journal);
                 var a=new Client { Pid=31,Hwnd=(IntPtr)200 };
                 var z=new Client { Pid=32,Hwnd=(IntPtr)205 };
@@ -60,6 +116,7 @@ namespace Vigia
                 return 0;
             } catch(Exception e) { Console.WriteLine(e); return 1; }
             finally {
+                if(File.Exists(path)) File.Delete(path);
                 if(File.Exists(journal.FilePath)) File.Delete(journal.FilePath);
                 if(Directory.Exists(folder)) Directory.Delete(folder);
             }

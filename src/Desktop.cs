@@ -15,6 +15,7 @@ namespace Vigia
         public int Pid;
         public IntPtr Hwnd;
         public string Root;
+        public long Started;
         public string Key { get { return Pid + "/" + Hwnd; } }
         public string Label { get { return "Jogo " + Pid; } }
     }
@@ -79,29 +80,34 @@ namespace Vigia
         public List<Client> Clients()
         {
             var found = new List<Client>();
-            var targets = new Dictionary<int,string>();
+            var targets = new Dictionary<int,Client>();
             foreach (var p in Process.GetProcessesByName("Game_x64"))
             using (p)
             {
                 try {
                     string path = p.MainModule.FileName;
-                    if (String.Equals(Path.GetFileName(path),"Game_x64.exe",StringComparison.OrdinalIgnoreCase))
-                        targets[p.Id] = Path.GetDirectoryName(path);
+                    if (String.Equals(Path.GetFileName(path),"Game_x64.exe",StringComparison.OrdinalIgnoreCase)) {
+                        var client=new Client { Pid=p.Id, Root=Path.GetDirectoryName(path) };
+                        targets[p.Id]=client;
+                        // Sem horário de início ainda podemos ler o painel normalmente.
+                        client.Started=p.StartTime.ToUniversalTime().Ticks;
+                    }
                 } catch (System.ComponentModel.Win32Exception) { }
                   catch (InvalidOperationException) { }
             }
             EnumWindows(delegate(IntPtr h, IntPtr _) {
                 int pid;
                 GetWindowThreadProcessId(h,out pid);
-                string root;
-                if (!targets.TryGetValue(pid,out root) || !IsWindowVisible(h)) return true;
+                Client client;
+                if (!targets.TryGetValue(pid,out client) || !IsWindowVisible(h)) return true;
                 var title = new StringBuilder(256);
                 GetWindowText(h,title,256);
                 string name = title.ToString().Replace("Æ","Ae");
                 if (!name.StartsWith("Aesir",StringComparison.OrdinalIgnoreCase)) return true;
                 Rect r;
                 if (!IsIconic(h) && (!GetClientRect(h,out r) || r.Right<550 || r.Bottom<400)) return true;
-                found.Add(new Client { Pid=pid, Hwnd=h, Root=root });
+                client.Hwnd=h;
+                found.Add(client);
                 targets.Remove(pid);
                 return true;
             },IntPtr.Zero);

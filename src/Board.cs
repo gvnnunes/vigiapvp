@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 namespace Vigia
@@ -20,6 +21,15 @@ namespace Vigia
     internal sealed class Board
     {
         readonly Dictionary<string,PlayerRow> players=new Dictionary<string,PlayerRow>();
+        // Referências de morte da sessão atual. Não integram as linhas da interface
+        // nem o cache de configurações e nunca autorizam cliques.
+        sealed class RecentPanel
+        {
+            internal long Started, Captured;
+            internal DeathLog.Checkpoint Log;
+            internal Sample Reading;
+        }
+        readonly Dictionary<string,RecentPanel> panels=new Dictionary<string,RecentPanel>();
         // Os nomes sobrevivem ao fechamento do jogo. A associação com uma janela é temporária.
         readonly SortedSet<string> removedNames=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string,PlayerRow> removed=new Dictionary<string,PlayerRow>();
@@ -66,6 +76,7 @@ namespace Vigia
         }
         void RemoveWindow(PlayerRow row)
         {
+            panels.Remove(row.Key);
             removed[row.Key]=row;
             players.Remove(row.Key);
             version++;
@@ -133,6 +144,7 @@ namespace Vigia
                     version++;
                 }
                 foreach(string key in players.Keys.Where(k=>!live.Contains(k)).ToArray()) {
+                    panels.Remove(key);
                     players.Remove(key);
                     version++;
                 }
@@ -145,8 +157,37 @@ namespace Vigia
         {
             lock(gate) {
                 if(removed.ContainsKey(w.Key)) return;
+                panels.Remove(w.Key);
                 var r=Row(w);
                 if(r.Detail!=detail) { r.Detail=detail; version++; }
+            }
+        }
+        internal void RememberPanel(Client w,Sample sample,DeathLog.Checkpoint mark,long captured)
+        {
+            lock(gate) {
+                panels.Remove(w.Key);
+                if(mark==null || w.Started==0 || removed.ContainsKey(w.Key) ||
+                    sample==null || !sample.Known || !sample.Count.HasValue || sample.Ring==Ring.Unknown) return;
+                panels[w.Key]=new RecentPanel {
+                    Started=w.Started, Captured=captured, Log=mark,
+                    Reading=new Sample { Name=sample.Name, Count=sample.Count, Ring=sample.Ring,
+                        Feed=new HashSet<string>(sample.Feed) }
+                };
+            }
+        }
+        internal Sample TakePanel(Client w,DeathLog current)
+        {
+            lock(gate) {
+                RecentPanel saved;
+                if(!panels.TryGetValue(w.Key,out saved)) return null;
+                panels.Remove(w.Key);
+                PlayerRow row;
+                long age=Stopwatch.GetTimestamp()-saved.Captured;
+                if(age<0 || age>30L*Stopwatch.Frequency || w.Started!=saved.Started ||
+                    !saved.Log.Matches(current) || !players.TryGetValue(w.Key,out row) ||
+                    row.Misses!=0 || row.Candidate!=Ring.Unknown || row.Mode!=saved.Reading.Ring ||
+                    !String.Equals(row.Name,saved.Reading.Name,StringComparison.OrdinalIgnoreCase)) return null;
+                return saved.Reading;
             }
         }
         void Save(PlayerRow row,bool enable,string origin,string result)
@@ -163,6 +204,8 @@ namespace Vigia
             lock(gate) {
                 if(Ignore(w,name)) return;
                 var r=Row(w);
+                if(mode==Ring.Unknown || mode!=r.Mode || (!String.IsNullOrEmpty(name) &&
+                    !String.Equals(r.Name,name,StringComparison.OrdinalIgnoreCase))) panels.Remove(w.Key);
                 if(!String.IsNullOrEmpty(name) && !String.Equals(r.Name,name,StringComparison.OrdinalIgnoreCase)) {
                     if(r.Name.Length>0) { r.Mode=Ring.Unknown; r.Seen=default(DateTime); }
                     r.Name=name;
@@ -202,6 +245,7 @@ namespace Vigia
         {
             lock(gate) {
                 if(Ignore(w,name)) return;
+                panels.Remove(w.Key);
                 var r=Row(w);
                 if(!String.IsNullOrEmpty(name)) {
                     r.Name=name;

@@ -625,12 +625,16 @@ namespace Vigia
                     history.TryGetValue(w.Key,out old);
                     if(!triggered && !force && !Due(w)) continue;
                     status((triggered?"Conferindo a morte":"Lendo o painel")+" • "+w.Label);
+                    DeathLog file;
+                    var mark=!triggered && w.Root!=null && logs.TryGetValue(w.Root,out file) ? file.Mark() : null;
+                    long captured=Stopwatch.GetTimestamp();
                     Sample sample=null;
                     try { sample=Inspect(w); }
                     catch(OperationCanceledException) { board.Detail(w,"Leitura interrompida"); throw; }
                     catch(Exception e) { log(w.Label+" • "+e.Message); }
                     if(!board.Included(w)) { Forget(w.Key); continue; }
                     Schedule(w,sample);
+                    board.RememberPanel(w,sample,mark,captured);
                     if(sample==null || !sample.Known) continue;
                     // O aviso pode sumir durante a troca de foco. A evidência permanece
                     // restrita ao cliente que a exibiu e a esta rodada de conferência.
@@ -647,6 +651,44 @@ namespace Vigia
             return true;
         }
 
+        // A lista da interface não contém o contador de mortes. Só uma leitura
+        // completa, recente e ainda compatível pode iniciar a proteção sem cliques.
+        void ResumePanels(List<Client> windows)
+        {
+            int reused=0;
+            foreach(var w in windows) {
+                token.ThrowIfCancellationRequested();
+                if(history.ContainsKey(w.Key) || !board.Included(w)) continue;
+                var sample=board.TakePanel(w,logs[w.Root]);
+                if(sample==null) continue;
+                try {
+                    using(var b=desk.Grab(w,true)) {
+                        if(b==null) continue;
+                        var hud=Vision.FindHud(b);
+                        bool map=hud.IsEmpty && Vision.IsMapExpanded(b);
+                        if(!map && Reading.ColorOf(b,hud)!=sample.Ring) continue;
+                        var panel=Vision.FindPanel(b);
+                        if(!panel.IsEmpty) {
+                            var info=reader.Panel(b,panel);
+                            if(!String.Equals(info.Name,sample.Name,StringComparison.OrdinalIgnoreCase) ||
+                                info.Deaths!=sample.Count || Reading.Resolve(sample.Ring,info)!=sample.Ring) continue;
+                        }
+                        var feed=reader.Notices(b,false);
+                        if(feed.Any(n=>!sample.Feed.Contains(n) &&
+                            n.EndsWith(">"+sample.Name,StringComparison.OrdinalIgnoreCase))) continue;
+                        if(!board.Included(w)) continue;
+                        history[w.Key]=sample;
+                        visible[w.Key]=feed;
+                        passiveNext[w.Key]=DateTime.Now.AddSeconds(3);
+                        if(!map) board.Observe(w,null,sample.Ring,"Painel já lido");
+                        reused++;
+                    }
+                } catch(OperationCanceledException) { throw; }
+                  catch(Exception) { log(w.Label+" • conferência indisponível. Vou reler o painel."); }
+            }
+            if(reused>0) log("Leitura recente aproveitada em "+reused+" de "+windows.Count+" janela(s).");
+        }
+
         // Aviso novo sem registro no log só inicia uma conferência. Exige aumento no painel.
         string VisualCheck(Client w)
         {
@@ -654,35 +696,29 @@ namespace Vigia
             if(passiveNext.TryGetValue(w.Key,out next) && next>DateTime.Now) return null;
             passiveNext[w.Key]=DateTime.Now.AddSeconds(3);
             using(var b=desk.Grab(w,true)) {
-                var hud=ReadHud(w,b);
-                // Uma janela nova já será conferida por Inspect. Durante o
-                // monitoramento preservar o contador anterior e os avisos de morte.
-                if(history.ContainsKey(w.Key) && MapHidesHud(w,b,hud)) {
-                    desk.Begin();
-                    try {
-                        if(desk.Focus(w))
-                            using(var fresh=GrabForPvP(w,out hud)) return ReadVisual(w,fresh,hud);
-                    } finally { desk.End(); }
-                }
-                return ReadVisual(w,b,hud);
+                return ReadVisual(w,b,ReadHud(w,b));
             }
         }
         string ReadVisual(Client w,Bitmap b,Rectangle hud)
         {
             if(b==null) { board.Observe(w,null,Ring.Unknown,null,true); return null; }
             Ring ring=Reading.ColorOf(b,hud);
+            bool map=false;
             if(ring==Ring.Unknown) {
                 var p=Vision.FindPanel(b);
                 if(!p.IsEmpty) ring=Reading.Resolve(ring,reader.Panel(b,p));
+                else map=hud.IsEmpty && Vision.IsMapExpanded(b);
             }
-            board.Observe(w,null,ring,null,true);
+            // O mapa cobre o ícone. Preservar a última confirmação e o temporizador,
+            // sem renovar o horário da leitura, mudar o foco ou interromper o OCR.
+            if(!map) board.Observe(w,null,ring,null,true);
             Sample old;
             if(!history.TryGetValue(w.Key,out old) || !old.Known) return null;
             if(ring!=Ring.Unknown) {
                 old.Ring=ring;
                 if(!failures.ContainsKey(w.Key)) nextProbe.Remove(w.Key);
             }
-            if(hud.IsEmpty) return null;
+            if(hud.IsEmpty && !map) return null;
             var feed=reader.Notices(b,false);
             string fresh=feed.FirstOrDefault(n=>n.EndsWith(">"+old.Name,StringComparison.OrdinalIgnoreCase)
                 && !visible[w.Key].Contains(n));
@@ -737,11 +773,16 @@ namespace Vigia
         {
             var windows=new List<Client>();
             DateTime refresh=DateTime.MinValue, retry=DateTime.MaxValue;
+            bool starting=true;
             int round=0,index=0;
             Dictionary<string,Result> pending=null;
             while(!token.IsCancellationRequested) {
                 if(DateTime.Now>=refresh) {
                     windows=Reconcile();
+                    if(starting) {
+                        starting=false;
+                        ResumePanels(windows);
+                    }
                     refresh=DateTime.Now.AddSeconds(3);
                     status(windows.Count==0?"Aguardando uma janela incluída no Vigia":"Monitorando mortes PvP nas janelas incluídas");
                 }

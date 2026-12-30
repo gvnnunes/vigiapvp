@@ -12,6 +12,7 @@ namespace Vigia
     {
         const int MaxRead = 65536;
         const int AnchorSize = 256;
+        const string Watching = "Monitorando o log";
         readonly string path;
         readonly Queue<string> seen = new Queue<string>();
         static readonly Regex Death = new Regex(
@@ -21,6 +22,35 @@ namespace Vigia
         byte[] anchor = new byte[0];
         bool started;
         public string Status { get; private set; }
+
+        // Comparar a posição anterior à leitura do painel com o início do novo
+        // monitor. Até eventos antigos (fora dos 12 s de Poll) invalidam a leitura.
+        internal sealed class Checkpoint
+        {
+            readonly string file;
+            readonly long offset;
+            readonly byte[] tail;
+
+            internal Checkpoint(DeathLog log)
+            {
+                file=log.path;
+                offset=log.position;
+                tail=log.anchor; // Remember substitui o vetor, nunca o modifica.
+            }
+            internal bool Matches(DeathLog log)
+            {
+                if(log==null || log.Status!=Watching || offset!=log.position ||
+                    !String.Equals(file,log.path,StringComparison.OrdinalIgnoreCase) ||
+                    tail.Length!=log.anchor.Length) return false;
+                for(int i=0;i<tail.Length;i++) if(tail[i]!=log.anchor[i]) return false;
+                return true;
+            }
+        }
+
+        internal Checkpoint Mark()
+        {
+            return Status==Watching ? new Checkpoint(this) : null;
+        }
 
         public DeathLog(string fullPath)
         {
@@ -41,7 +71,7 @@ namespace Vigia
                     {
                         Remember(log, end);
                         started = true;
-                        Status = "Monitorando o log";
+                        Status = Watching;
                         return false;
                     }
 
@@ -49,7 +79,7 @@ namespace Vigia
                     long from = position;
                     if (end < position || !MatchesAnchor(log)) from = 0;
                     if (end - from > MaxRead) from = end - MaxRead;
-                    Status = "Monitorando o log";
+                    Status = Watching;
                     if (end == from && position == from) return false;
 
                     byte[] data = Read(log, from, (int)(end - from));
