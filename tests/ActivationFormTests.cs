@@ -56,15 +56,20 @@ namespace Vigia
             },unavailable:()=>true)) {
                 Check(form.AcceptButton==null && form.ClientSize.Height<Retry(form).Top,
                     "iniciar com chave salva sem exibir a caixa de ativação");
+                var title=form.Text;
+                var heading=(Label)typeof(ActivationForm).GetField("heading",Private).GetValue(form);
+                var connection=(Label)typeof(ActivationForm).GetField("connection",Private).GetValue(form);
+                string original=heading.Text+connection.Text;
                 Start(form);
                 var timer=Reconnect(form);
                 Check(timer.Enabled && timer.Interval==15000 && form.DialogResult==DialogResult.None &&
                     form.CancelButton.DialogResult==DialogResult.Cancel && !Retry(form).Enabled &&
-                    form.Controls.OfType<Label>().Any(l=>l.Text=="Aguardando o servidor"),
-                    "aguardar a API sem solicitar a chave nem liberar acesso");
+                    form.Text==title && heading.Text+connection.Text==original,
+                    "repetir a consulta sem alerta, sem solicitar a chave e sem liberar acesso");
                 Tick(timer);
-                Check(timer.Enabled && calls==2 && Input(form).ReadOnly && form.AcceptButton==null,
-                    "reagendar em caso de indisponibilidade prolongada");
+                Check(timer.Enabled && calls==2 && Input(form).ReadOnly && form.AcceptButton==null &&
+                    form.Text==title && heading.Text+connection.Text==original,
+                    "reagendar silenciosamente em caso de indisponibilidade prolongada");
                 Tick(timer);
                 Check(sameKey && calls==3 && !timer.Enabled && form.DialogResult==DialogResult.OK,
                     "usar automaticamente a mesma chave quando o servidor voltar");

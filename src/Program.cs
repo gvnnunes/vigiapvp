@@ -112,7 +112,6 @@ namespace Vigia
         DateTime nextUpdate,clearUpdateStatus;
         bool checkingUpdate,manualCheck,showingUpdate,awaitingReadingChoice;
         Task licenseCheck;
-        bool retryingLicense;
         CancellationTokenSource cancel;
         Task worker,passive;
         DateTime nextRead;
@@ -630,13 +629,7 @@ namespace Vigia
         void CheckLicense(bool force=false)
         {
             if(licenseCheck!=null && !licenseCheck.IsCompleted) return;
-            bool retry=license.Unavailable;
-            if(retry!=retryingLicense) {
-                retryingLicense=retry;
-                Tell(retry?"Servidor de licenças indisponível. A sessão continua ativa enquanto o Vigia tenta reconectar.":
-                    "Conexão restabelecida. Licença confirmada.");
-            }
-            if(license.NeedsCheck || (force && !retry))
+            if(license.NeedsCheck || (force && !license.Unavailable))
                 licenseCheck=Task.Run(()=>license.Refresh(force));
         }
 

@@ -1,3 +1,2 @@
-- Se o servidor de licenças ficar indisponível, o Vigia mantém a sessão já validada e o bot continua funcionando sem pedir a chave de novo.
-- O Vigia tenta reconectar em segundo plano a cada 15 segundos e envia os nomes pendentes quando o servidor volta.
-- Ao abrir o aplicativo, se o servidor estiver fora do ar, o Vigia aguarda e tenta validar a chave salva automaticamente.
+- A reconexão com o servidor de licenças agora é silenciosa.
+- O bot mantém o monitoramento, os comandos e o temporizador durante falhas de conexão em uma sessão já validada.

@@ -198,7 +198,6 @@ namespace Vigia
             submit.Enabled=retry.Enabled=false;
             status.ForeColor=Mint;
             status.Text="Validando a chave com o servidor…";
-            if(waiting) connection.Text="Verificando a licença…";
             string error;
             try { error=await validate(key); }
             catch(Exception) { error="Não foi possível validar a chave. Tente novamente."; }
@@ -215,8 +214,6 @@ namespace Vigia
                 // até o servidor responder, sem pedir ao usuário que a digite novamente.
                 pendingKey=key;
                 ShowConnection(true);
-                heading.Text="Aguardando o servidor";
-                connection.Text="O Vigia tentará novamente em "+LicenseSession.RetrySeconds+" segundos.";
                 reconnect.Start();
                 return;
             }

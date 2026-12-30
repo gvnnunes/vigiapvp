@@ -217,12 +217,15 @@ namespace Vigia
                 Check(form.Handle!=IntPtr.Zero && !form.Visible,"formulário isolado");
                 var tick=type.GetMethod("TickUi",fields);
                 var check=type.GetField("licenseCheck",fields);
+                var activity=(System.Windows.Forms.RichTextBox)type.GetField("activity",fields).GetValue(form);
                 var timer=(Reactivation)type.GetField("timer",fields).GetValue(form);
                 timer.Configure(true,30);
                 int ticket;
                 timer.Due(new System.Collections.Generic.List<PlayerRow>{
                     new PlayerRow {Key="1/2",Name="Lince",Mode=Ring.Blue,Seen=DateTime.Now}
                 },out ticket);
+                tick.Invoke(form,null);
+                string baseline=activity.Text;
                 server.Status=HttpStatusCode.ServiceUnavailable;
                 server.Reply="{\"valida\":false,\"erro\":\"indisponivel\"}";
                 Interlocked.Exchange(ref now,60000);
@@ -230,7 +233,8 @@ namespace Vigia
                 Check(((Task)check.GetValue(form)).Wait(3000) && api.Unavailable,"falha de rede em segundo plano");
                 tick.Invoke(form,null);
                 Check(!form.IsDisposed && !form.Visible && form.LicenseError==null &&
-                    !cancel.IsCancellationRequested && timer.CountingDown && form.Text.Contains("BOT LIGADO"),
+                    !cancel.IsCancellationRequested && timer.CountingDown && form.Text.Contains("BOT LIGADO") &&
+                    activity.Text==baseline,
                     "queda não abre a ativação, não cancela o bot nem reinicia o temporizador");
                 type.GetField("requested",fields).SetValue(form,-1);
                 server.Status=HttpStatusCode.OK;
@@ -247,8 +251,9 @@ namespace Vigia
                 Check(pending.Wait(3000) && !api.Unavailable && api.Active,"reconectar sem intervenção");
                 tick.Invoke(form,null);
                 Check(type.GetField("worker",fields).GetValue(form)==jobRunning.Task && timer.CountingDown &&
-                    form.LicenseError==null && server.Calls==3,"preservar o mesmo monitor durante a recuperação");
-                Console.WriteLine("Interface e bot ativos durante a queda. Temporizador e comandos preservados OK.");
+                    form.LicenseError==null && server.Calls==3 && activity.Text==baseline,
+                    "preservar o monitor sem avisos na recuperação");
+                Console.WriteLine("Reconexão silenciosa, bot ativo, temporizador e comandos preservados OK.");
                 server.Status=HttpStatusCode.Forbidden;
                 server.Reply=Revoked;
                 Check(!api.Refresh(true).GetAwaiter().GetResult(),"recusar chave cancelada");
