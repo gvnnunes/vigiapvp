@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace Vigia
 {
-    internal enum MenuAction { Removed, Tray, Restart, Read, Hide, AutoHide, Restore, Exit, Empty }
+    internal enum MenuAction { Removed, Tray, Restart, History, Read, Hide, AutoHide, Restore, Exit, Empty }
 
     // Os itens continuam sendo ToolStripMenuItem para manter navegação por teclado e acessibilidade.
     internal sealed class VigiaMenu : ContextMenuStrip
@@ -94,6 +94,11 @@ namespace Vigia
                     case MenuAction.Restart:
                         g.DrawArc(p,3,3,14,14,205,294);
                         g.DrawLines(p,new[]{new Point(3,2),new Point(3,7),new Point(8,7)});
+                        break;
+                    case MenuAction.History:
+                        g.DrawArc(p,2,2,16,16,200,318);
+                        g.DrawLines(p,new[]{new Point(2,3),new Point(2,8),new Point(6,8)});
+                        g.DrawLines(p,new[]{new Point(10,6),new Point(10,10),new Point(13,12)});
                         break;
                     case MenuAction.Read:
                         g.DrawEllipse(p,2,2,12,12);

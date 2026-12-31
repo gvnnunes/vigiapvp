@@ -18,15 +18,45 @@ namespace Vigia
         {
             var type=typeof(MainForm);
             var tips=(ToolTip)type.GetField("headerTips",Private).GetValue(form);
-            var restart=(Button)type.GetField("restart",Private).GetValue(form);
+            var history=(Button)type.GetField("historyButton",Private).GetValue(form);
             var identify=(Button)type.GetField("identify",Private).GetValue(form);
-            string help=tips.GetToolTip(restart).Replace('\n',' ');
-            Check(help.Contains("configurações") && help.Contains("ler os personagens") && help.Contains("fica desligado") &&
-                help.Contains("reativar o PvP") && help.Contains("do zero") &&
-                restart.AccessibleDescription==help,"dica acessível de Reiniciar");
+            string help=tips.GetToolTip(history).Replace('\n',' ');
+            Check(history.Text=="Histórico" && history.Right<identify.Left &&
+                help.Contains("falhas") && help.Contains("PvP") && help.Contains("sessão") &&
+                history.AccessibleDescription==help,"dica acessível do Histórico");
+            foreach(Control control in form.Controls)
+                Check(control.Text!="Reiniciar","remover o reinício da barra superior");
             string read=tips.GetToolTip(identify).Replace('\n',' ');
             Check(read.Contains("nomes") && read.Contains("mouse") && identify.AccessibleDescription==read,
                 "dica acessível de Ler personagens");
+        }
+        static void CheckHistory()
+        {
+            using(var form=new MainForm(null,AppDomain.CurrentDomain.BaseDirectory) {Opacity=0, ShowInTaskbar=false})
+            using(var cts=new CancellationTokenSource()) {
+                var type=typeof(MainForm);
+                var pulse=(System.Windows.Forms.Timer)type.GetField("pulse",Private).GetValue(form);
+                form.Shown+=delegate { pulse.Stop(); };
+                form.Show();
+                Application.DoEvents();
+                var job=new TaskCompletionSource<bool>();
+                type.GetField("worker",Private).SetValue(form,job.Task);
+                type.GetField("cancel",Private).SetValue(form,cts);
+                type.GetField("monitoring",Private).SetValue(form,true);
+                type.GetField("running",Private).SetValue(form,true);
+                var current=type.GetField("historyDialog",Private);
+                bool opened=false;
+                form.BeginInvoke((Action)delegate {
+                    var dialog=(HistoryForm)current.GetValue(form);
+                    opened=dialog!=null && dialog.Owner==form && dialog.Modal && !cts.IsCancellationRequested;
+                    if(dialog!=null) dialog.Close();
+                });
+                ((Button)type.GetField("historyButton",Private).GetValue(form)).PerformClick();
+                Check(opened && current.GetValue(form)==null && form.Enabled && !cts.IsCancellationRequested &&
+                    type.GetField("worker",Private).GetValue(form)==job.Task && form.NextSession==null,
+                    "abrir e fechar o Histórico sem reiniciar ou interromper o bot");
+                job.SetResult(true);
+            }
         }
         static void CheckChoice(RestartInfo previous,bool answer,string expected,bool opening=true)
         {
@@ -78,6 +108,27 @@ namespace Vigia
                     !form.TopMost && !news.Visible,"retornar à janela principal após as novidades");
             }
         }
+        static void CheckForegroundFallback()
+        {
+            using(var dialog=new Form {Opacity=0, ShowInTaskbar=false}) {
+                dialog.Show();
+                UpdateFocus.Present(dialog,dialog.Handle);
+                Check(!dialog.TopMost,"preservar diálogo com foco");
+                UpdateFocus.Present(dialog,IntPtr.Zero);
+                Check(dialog.TopMost && dialog.Visible,"trazer o aviso à frente se o Windows só piscou o ícone");
+                var clock=Stopwatch.StartNew();
+                while(dialog.TopMost && clock.ElapsedMilliseconds<3500) {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                Check(dialog.Visible && !dialog.TopMost,"não fixar o aviso sobre o jogo");
+                UpdateFocus.Present(dialog,IntPtr.Zero);
+                dialog.Hide();
+                Check(!dialog.TopMost,"soltar imediatamente ao ocultar");
+                UpdateFocus.Present(dialog,IntPtr.Zero);
+                Check(!dialog.Visible && !dialog.TopMost,"não reexibir aviso já fechado");
+            }
+        }
         static RestartInfo Simulate(bool active)
         {
             using(var form=new MainForm(null,AppDomain.CurrentDomain.BaseDirectory))
@@ -111,7 +162,8 @@ namespace Vigia
         [STAThread] static int Main(string[] args)
         {
             try {
-                if(args.Length==1 && args[0]=="--child") {
+                if(args.Length==2 && args[0]=="--child") {
+                    RestartInfo.WaitForPrevious(args[1]);
                     var info=RestartInfo.Take();
                     Check(info!=null && info.Monitor && RestartInfo.Take()==null,"transferência de uso único");
                     var board=new Board(null,null,info);
@@ -126,7 +178,9 @@ namespace Vigia
                     saved.Removed[0].Key==null,"nome salvo com jogo fechado");
                 CheckDialog(false);
                 CheckDialog(true);
+                CheckHistory();
                 CheckAfterInstall();
+                CheckForegroundFallback();
                 CheckChoice(null,true,"Identify");
                 CheckChoice(null,false,null);
                 CheckChoice(null,true,null,opening:false);
@@ -137,9 +191,13 @@ namespace Vigia
                 CheckChoice(state,false,null);
                 CheckChoice(state,true,"Protect");
                 var start=state.StartInfo(Assembly.GetExecutingAssembly().Location);
-                start.Arguments="--child";
+                string marker=@"Local\VigiaRestartTest-"+Guid.NewGuid().ToString("N");
+                start.Arguments="--child "+marker;
                 start.CreateNoWindow=true;
+                using(var last=new Mutex(false,marker))
                 using(var process=Process.Start(start)) {
+                    Check(!process.WaitForExit(400),"filho aguarda a janela anterior encerrar");
+                    last.Dispose();
                     Check(process.WaitForExit(10000) && process.ExitCode==0,"nova instância de teste");
                 }
                 Console.WriteLine("Abertura, reinício, leitura opcional, revalidação e exclusões OK.");

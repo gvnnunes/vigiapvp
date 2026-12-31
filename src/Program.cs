@@ -11,15 +11,15 @@ namespace Vigia
     internal static class Program
     {
         internal const string RestoreSignal=@"Local\VigiaPvP-AesirTale-Abrir";
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool AllowSetForegroundWindow(int processId);
+        const string Instance=@"Local\VigiaPvP-AesirTale";
         [STAThread] static void Main()
         {
             bool first;
             RestartInfo next;
             string executable=Application.ExecutablePath;
             AppUpdate updates;
-            using(var mutex=new Mutex(false,@"Local\VigiaPvP-AesirTale",out first)) {
+            RestartInfo.WaitForPrevious(Instance);
+            using(var mutex=new Mutex(false,Instance,out first)) {
                 if(!first) {
                     EventWaitHandle signal;
                     if(EventWaitHandle.TryOpenExisting(RestoreSignal,out signal)) {
@@ -29,6 +29,7 @@ namespace Vigia
                 }
                 try { Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
                 catch(EntryPointNotFoundException) { Desktop.SetProcessDPIAware(); }
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
@@ -37,42 +38,47 @@ namespace Vigia
                     MessageBox.Show("Não foi possível acessar os dados locais do Windows.","Vigia PvP");
                     return;
                 }
-                var previous=RestartInfo.Take();
-                updates=new AppUpdate(executable,System.IO.Path.Combine(profile,"VigiaPvP"));
-                string error=null;
-                while(true) {
-                    using(var license=new LicenseSession(System.IO.Path.Combine(profile,"VigiaPvP"))) {
-                        using(var activation=new ActivationForm(LicenseSession.Endpoint.Host,license.SavedKey(),
-                            license.Activate,error,()=>license.Unavailable))
-                            if(activation.ShowDialog()!=DialogResult.OK || !license.Active) return;
-                        using(var form=new MainForm(previous,profile,license,updates,opening:error==null)) {
-                            Application.Run(form);
-                            next=form.NextSession;
-                            error=form.LicenseError;
-                        }
-                    }
-                    if(error==null) break;
-                    // Uma nova ativação não retoma comandos ou proteção da sessão bloqueada.
-                    previous=null;
-                }
+                string folder=System.IO.Path.Combine(profile,"VigiaPvP");
+                updates=new AppUpdate(executable,folder);
+                var crashes=new CrashLog(folder);
+                crashes.Start();
+                try { next=Run(profile,folder,updates,crashes); }
+                catch(Exception error) { crashes.Record(error); throw; }
+                crashes.Finish();
             }
-            // A instância nova só pode abrir depois que a anterior liberar o mutex e a bandeja.
-            if(next!=null) {
-                System.Diagnostics.Process process;
+            // Reinício manual ou segunda tentativa se o lançamento antecipado falhou.
+            if(next!=null && !updates.SuccessorStarted) {
                 try {
-                    var start=next.StartInfo(executable);
-                    process=System.Diagnostics.Process.Start(start);
+                    using(var process=System.Diagnostics.Process.Start(next.StartInfo(executable))) { }
                 } catch(Exception e) {
                     MessageBox.Show(updates.Rollback()?"O Vigia não reiniciou. A versão anterior foi restaurada. Abra o aplicativo novamente.":
                         "Não foi possível reiniciar o Vigia. Abra o aplicativo novamente.\n"+e.Message,
                         "Vigia PvP",MessageBoxButtons.OK,MessageBoxIcon.Error);
                     return;
                 }
-                using(process) {
-                    // Permissão apenas para a instância recém-instalada. A decisão
-                    // de conceder foco cabe ao Windows e não afeta a instalação.
-                    if(updates.RestartAfterInstall && process!=null) AllowSetForegroundWindow(process.Id);
+            }
+        }
+
+        static RestartInfo Run(string profile,string folder,AppUpdate updates,CrashLog crashes)
+        {
+            var previous=RestartInfo.Take();
+            string error=null;
+            while(true) {
+                using(var license=new LicenseSession(folder)) {
+                    using(var activation=new ActivationForm(LicenseSession.Endpoint.Host,license.SavedKey(),
+                        license.Activate,error,()=>license.Unavailable)) {
+                        if(previous!=null && updates.HasReceipt) UpdateFocus.OnOpen(activation);
+                        if(activation.ShowDialog()!=DialogResult.OK || !license.Active) return null;
+                    }
+                    Task.Run(()=>crashes.SendPending(license));
+                    using(var form=new MainForm(previous,profile,license,updates,opening:error==null)) {
+                        Application.Run(form);
+                        error=form.LicenseError;
+                        if(error==null) return form.NextSession;
+                    }
                 }
+                // Uma nova ativação não retoma comandos ou proteção da sessão bloqueada.
+                previous=null;
             }
         }
     }
@@ -89,7 +95,8 @@ namespace Vigia
         readonly Icon waitingIcon=new Icon(typeof(MainForm),"aguardando.ico");
         readonly TrayController tray;
         readonly EventWaitHandle restoreSignal=new EventWaitHandle(false,EventResetMode.AutoReset,Program.RestoreSignal);
-        readonly VigiaMenu.HeaderButton excluded,restart;
+        readonly VigiaMenu.HeaderButton excluded,historyButton;
+        HistoryForm historyDialog;
         readonly VigiaMenu.UpdateButton checkUpdates=new VigiaMenu.UpdateButton();
         readonly VigiaMenu excludedMenu=new VigiaMenu(340);
         readonly ToolTip headerTips=new ToolTip {
@@ -116,7 +123,7 @@ namespace Vigia
         ReleaseInfo available;
         Version offered;
         DateTime nextUpdate,clearUpdateStatus;
-        bool checkingUpdate,manualCheck,showingUpdate,awaitingReadingChoice;
+        bool checkingUpdate,manualCheck,showingUpdate,awaitingReadingChoice,justUpdated;
         Task licenseCheck;
         CancellationTokenSource cancel;
         Task worker,passive;
@@ -143,7 +150,7 @@ namespace Vigia
             preferences=new Preferences(data.Folder);
             journal=new Journal(data.Folder);
             var cached=data.ReadRemoved();
-            // Ao atualizar pelo botão Reiniciar, o processo antigo pode ter esquecido jogos já fechados.
+            // Ao reiniciar, o processo antigo pode ter esquecido jogos já fechados.
             if(previous!=null && cached!=null)
                 previous.Removed.AddRange(cached.Removed.Where(r=>r.Name.Length>0));
             board=new Board(journal,Tell,previous??cached,license==null?null:new Action<string>(license.Track));
@@ -167,9 +174,9 @@ namespace Vigia
             excluded.Click+=delegate { ShowRemoved(); };
             var trayButton=new VigiaMenu.HeaderButton(MenuAction.Tray,"Bandeja",472,122);
             Controls.Add(trayButton);
-            restart=new VigiaMenu.HeaderButton(MenuAction.Restart,"Reiniciar",602,113);
-            restart.Click+=delegate { RestartApp(); };
-            Controls.Add(restart);
+            historyButton=new VigiaMenu.HeaderButton(MenuAction.History,"Histórico",602,113);
+            historyButton.Click+=delegate { ShowHistory(); };
+            Controls.Add(historyButton);
             tray=new TrayController(this,trayButton,preferences,RestartApp);
             bool cleaned=false;
             Disposed+=delegate {
@@ -255,10 +262,12 @@ namespace Vigia
             };
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if(showingUpdate && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true; return; }
+                if(historyDialog!=null && !historyDialog.IsDisposed) historyDialog.Close();
                 options.Commit();
                 if(worker!=null && !worker.IsCompleted && e.CloseReason==CloseReason.UserClosing) {
                     closing=true; e.Cancel=true; Stop();
                 }
+                if(!e.Cancel && NextSession!=null && updates!=null) updates.StartSuccessor(NextSession);
             };
             pulse.Interval=85;
             pulse.Tick+=delegate { TickUi(); };
@@ -266,7 +275,7 @@ namespace Vigia
                 // A janela principal precisa existir antes das novidades. O recibo
                 // também identifica atualizações iniciadas pelas versões antigas.
                 if(updates!=null && license!=null && license.Active)
-                    updates.ShowInstalled(AppUpdate.Current,ShowNews);
+                    justUpdated=updates.ShowInstalled(AppUpdate.Current,ShowNews);
                 if(IsDisposed || closing) return;
                 pulse.Start();
                 UpdateBanner();
@@ -286,6 +295,16 @@ namespace Vigia
                 Launch(job.Value);
             };
             ResumeLayout(false);
+        }
+        void ShowHistory()
+        {
+            if(historyDialog!=null || showingUpdate || awaitingReadingChoice || closing ||
+                NextSession!=null || (license!=null && !license.Active)) return;
+            using(var dialog=new HistoryForm(new CrashLog(data.Folder),journal,()=>activity.Text)) {
+                historyDialog=dialog;
+                try { dialog.ShowDialog(this); }
+                finally { historyDialog=null; }
+            }
         }
         void ShowNews(string previous,string current,string notes)
         {
@@ -310,8 +329,10 @@ namespace Vigia
         }
         bool ConfirmReading(bool resume)
         {
-            using(var prompt=new ReadingPrompt(resume))
+            using(var prompt=new ReadingPrompt(resume)) {
+                if(justUpdated) UpdateFocus.OnOpen(prompt);
                 return prompt.ShowDialog(this)==DialogResult.OK;
+            }
         }
         void SetupHeaderTips()
         {
@@ -319,12 +340,8 @@ namespace Vigia
                 "O Vigia alterna as janelas e usa o mouse para abrir\n"+
                 "os painéis do jogo sem ativar ou desativar o PvP.\n"+
                 "Se o mapa cobrir o botão PvP, usa M para recolhê-lo.";
-            const string restartHelp="Reabre o Vigia com as mesmas configurações e\n"+
-                "pergunta se você quer ler os personagens.\n"+
-                "Se o bot estava ligado, a leitura retoma a proteção.\n"+
-                "Sem a leitura, o bot fica desligado.\n"+
-                "Se a contagem para reativar o PvP já começou,\n"+
-                "ela recomeça do zero.";
+            const string historyHelp="Consulte as falhas do Vigia, os registros de PvP\n"+
+                "e a atividade do bot nesta sessão.";
             string updateHelp="O Vigia verifica a cada "+UpdateMinutes+" minutos.\n"+
                 "Clique para verificar agora.\n"+
                 "Você escolhe quando instalar a atualização.";
@@ -341,10 +358,10 @@ namespace Vigia
                 TextRenderer.DrawText(e.Graphics,e.ToolTipText,Font,box,Ink,flags);
             };
             identify.AccessibleDescription=readHelp.Replace('\n',' ');
-            restart.AccessibleDescription=restartHelp.Replace('\n',' ');
+            historyButton.AccessibleDescription=historyHelp.Replace('\n',' ');
             checkUpdates.AccessibleDescription=updateHelp.Replace('\n',' ');
             headerTips.SetToolTip(identify,readHelp);
-            headerTips.SetToolTip(restart,restartHelp);
+            headerTips.SetToolTip(historyButton,historyHelp);
             headerTips.SetToolTip(checkUpdates,updateHelp);
         }
         void UpdateStatus(string text=null,bool error=false)
@@ -401,7 +418,8 @@ namespace Vigia
                 StartUpdateCheck(false);
                 return;
             }
-            if(available==null || awaitingReadingChoice || !Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
+            if(available==null || awaitingReadingChoice || historyDialog!=null ||
+                !Visible || WindowState==FormWindowState.Minimized || ActiveForm!=this ||
                 (worker!=null && (!monitoring || !running || Volatile.Read(ref requested)!=0))) return;
             var release=available;
             available=null;
@@ -424,7 +442,7 @@ namespace Vigia
             options.Commit();
             bool resume=monitoring && worker!=null && !worker.IsCompleted && !cancel.IsCancellationRequested;
             NextSession=new RestartInfo(resume,board.Removed());
-            restart.Enabled=false;
+            historyButton.Enabled=false;
             roster.Enabled=false;
             Close();
         }

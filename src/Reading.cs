@@ -80,12 +80,15 @@ namespace Vigia
         {
             return !String.IsNullOrEmpty(name) && Regex.IsMatch(name,@"\A[\p{L}\p{N}_-]{2,25}\z");
         }
-        static string GetName(IEnumerable<TextLine> lines,Rectangle p)
+        internal static string GetName(IEnumerable<TextLine> lines,Rectangle p)
         {
             Rectangle box=Inside(p,118,80,222,22);
             var parts=lines.SelectMany(l=>l.Words)
                 .Where(w=>box.Contains(Center(w.Bounds))).OrderBy(w=>w.Bounds.X).ToList();
-            if(parts.Count==0 || parts[0].Bounds.Left>=p.X+p.Width*.46) return "";
+            // Na escala de 360 px, o nome começa junto de x=126. Um símbolo
+            // da margem pode vir separado ou já unido à primeira palavra pelo OCR.
+            var start=Inside(p,124,80,11,22);
+            if(parts.Count==0 || parts[0].Bounds.Left<start.Left || parts[0].Bounds.Left>=start.Right) return "";
             // Nomes com letras de caixa alternada às vezes viram dois fragmentos de OCR.
             for(int i=1;i<parts.Count;i++) {
                 Rectangle a=parts[i-1].Bounds, b=parts[i].Bounds;
@@ -95,17 +98,23 @@ namespace Vigia
             string value=String.Concat(parts.Select(w=>w.Text));
             return ValidName(value) ? value : "";
         }
+        internal static string ConfirmName(string panel,string strip,Func<string> retry)
+        {
+            // Só aceitar duas leituras concordantes. Sem consenso, o monitor
+            // tenta outro quadro, sem adivinhar nem remover um prefixo legítimo.
+            if(panel.Length>0 && String.Equals(panel,strip,StringComparison.OrdinalIgnoreCase)) return panel;
+            if(panel.Length==0 && strip.Length==0) return "";
+            string contrast=retry();
+            if(contrast.Length>0 && String.Equals(contrast,strip,StringComparison.OrdinalIgnoreCase)) return strip;
+            if(contrast.Length>0 && String.Equals(contrast,panel,StringComparison.OrdinalIgnoreCase)) return panel;
+            return "";
+        }
         string ReadName(Bitmap frame, Rectangle p,List<TextLine> lines)
         {
-            string value=GetName(lines,p);
-            if(value.Length>0) return value;
-            Rectangle strip=Inside(p,116,78,230,26);
-            foreach(bool contrast in new[]{false,true}) {
-                double zoom=(contrast?1800.0:1260.0)/p.Width;
-                value=GetName(ocr.Read(frame,strip,zoom,contrast),p);
-                if(value.Length>0) return value;
-            }
-            return "";
+            var strip=Inside(p,123,78,224,26);
+            string panel=GetName(lines,p);
+            string isolated=GetName(ocr.Read(frame,strip,1440.0/p.Width,false),p);
+            return ConfirmName(panel,isolated,()=>GetName(ocr.Read(frame,strip,1800.0/p.Width,true),p));
         }
         static string TextIn(IEnumerable<TextLine> lines,Rectangle area)
         {

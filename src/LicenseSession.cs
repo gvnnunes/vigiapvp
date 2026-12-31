@@ -18,6 +18,7 @@ namespace Vigia
     internal sealed class LicenseSession : IDisposable
     {
         internal static readonly Uri Endpoint=new Uri("https://tito.com.br/apps/alertas/api.php");
+        internal static readonly Uri CrashEndpoint=new Uri(Endpoint,"crash.php");
         const string Invalid="Chave inválida ou desativada. Confira a chave ou fale com o administrador.";
         const string Forbidden="O servidor bloqueou o acesso à API (HTTP 403). A chave não pôde ser verificada.";
         const string HttpsRequired="A API não reconheceu a conexão HTTPS. Peça ao administrador para conferir a configuração do servidor.";
@@ -128,6 +129,27 @@ namespace Vigia
                 state=new Validation(now());
                 return null;
             } finally { gate.Release(); }
+        }
+
+        // A coleta é independente da validação. Só uma confirmação do mesmo ID
+        // permite tirar o relatório da fila. Erros aqui não alteram a licença.
+        internal async Task<bool> SendCrash(CrashReport report)
+        {
+            if(!Active || String.IsNullOrEmpty(key) || report==null || !report.Valid()) return false;
+            try {
+                var json=new JavaScriptSerializer {MaxJsonLength=16384,RecursionLimit=6};
+                using(var body=new StringContent(json.Serialize(new {chave=key,falha=report}),Encoding.UTF8,"application/json"))
+                using(var response=await http.PostAsync(CrashEndpoint,body).ConfigureAwait(false)) {
+                    if(response.StatusCode!=HttpStatusCode.OK || response.Content.Headers.ContentType==null ||
+                        !String.Equals(response.Content.Headers.ContentType.MediaType,"application/json",
+                            StringComparison.OrdinalIgnoreCase)) return false;
+                    var result=json.DeserializeObject(await response.Content.ReadAsStringAsync().ConfigureAwait(false))
+                        as Dictionary<string,object>;
+                    object ok,id;
+                    return result!=null && result.TryGetValue("recebida",out ok) && ok is bool && (bool)ok &&
+                        result.TryGetValue("id",out id) && (id as string)==report.id;
+                }
+            } catch(Exception) { return false; }
         }
 
         // O OCR só enfileira os nomes incluídos. A rede nunca ocupa a thread que opera o jogo.

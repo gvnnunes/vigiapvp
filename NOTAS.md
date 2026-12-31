@@ -1,3 +1,11 @@
+## 1.0.9
+
+- Abra Histórico para consultar falhas, copiar os detalhes técnicos e ver o log de PvP e a atividade da sessão. A opção Reiniciar continua no menu da bandeja.
+- Depois de atualizar, o Vigia reforça a exibição das janelas de abertura quando o Windows mantém o jogo em primeiro plano.
+- O Vigia compara a leitura do painel com a do nome isolado para evitar letras extras no início do nome.
+- Passe o mouse sobre a coluna Situação para saber o que cada mensagem significa.
+- Se o aplicativo fechar inesperadamente, o Vigia salva um relatório técnico e tenta enviá-lo ao painel na próxima abertura, após validar a licença. O relatório não inclui imagens, mensagens do jogo nem nomes de personagens.
+
 ## 1.0.8
 
 - Mesmo com várias versões pendentes, o Vigia instala a mais recente com um único download e um único reinício.

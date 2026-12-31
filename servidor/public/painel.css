@@ -74,6 +74,9 @@ nav a[aria-current] { color: var(--mint); border-color: var(--mint) }
 nav span { font-size: .86rem; margin-left: auto }
 .vazio { padding-block: 54px; text-align: center }
 .registro { margin-bottom: 16px }
+.falha h2, .falha code, .falha pre { overflow-wrap: anywhere }
+.falha pre { margin-bottom: 0; padding: 16px; border-radius: 8px; background: var(--base); white-space: pre-wrap }
+.falha dl { grid-template-columns: 1fr 1fr 1.6fr 1.6fr }
 code { font: 600 1rem Consolas, monospace; margin-left: 9px }
 .estado, .nomes span { padding: 3px 10px; border-radius: 7px; font-size: .86rem; font-weight: 600 }
 .ativa, [role=status] { background: #173d39; color: var(--mint) }
@@ -91,7 +94,7 @@ details { flex: 1; min-width: 0 }
 .alterar { flex: 0 0 auto; text-align: right; max-width: 36% }
 .alterar form { max-width: 260px }
 @media (max-width: 930px) {
-    dl { grid-template-columns: repeat(3, 1fr) }
+    dl, .falha dl { grid-template-columns: repeat(3, 1fr) }
     dl div:last-child { grid-column: 1/-1 }
 }
 @media (max-width: 680px) {
@@ -99,7 +102,7 @@ details { flex: 1; min-width: 0 }
     .caixa { padding: 18px }
     nav { gap: 15px; margin: 16px 0 }
     nav span { flex-basis: 100%; padding-bottom: 12px }
-    dl { grid-template-columns: 1fr; gap: 12px }
+    dl, .falha dl { grid-template-columns: 1fr; gap: 12px }
     dt { margin-bottom: 1px }
     .acoes { display: grid; grid-template-columns: 1fr }
     .alterar { max-width: 100%; text-align: left }

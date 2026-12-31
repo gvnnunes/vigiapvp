@@ -13,12 +13,50 @@ namespace Vigia
             if(!ok) throw new Exception("Falha na leitura de "+text);
             cases++;
         }
+        static void TestNames(Reading reader,Bitmap source,Rectangle panel)
+        {
+            const string shortName="VILANEVE",longName="XVILANEVE";
+            Check(Reading.ConfirmName(longName,shortName,()=>shortName)==shortName,
+                "recortes concordam, painel inclui símbolo");
+            Check(Reading.ConfirmName(shortName,longName,()=>longName)==longName,
+                "X legítimo mantido quando confirmado");
+            Check(Reading.ConfirmName(longName,shortName,()=>"")=="" &&
+                Reading.ConfirmName(shortName,longName,()=>"NILANEVE")=="",
+                "divergência sem confirmação não identifica o personagem");
+            Check(Reading.ConfirmName("",shortName,()=>"")=="","uma leitura isolada não basta");
+            Check(Reading.ConfirmName(shortName,shortName,()=>{throw new Exception();})==shortName,
+                "evitar terceira passagem quando o recorte confirma o nome");
+
+            var a=new TextLine { Text="VILA",Bounds=Reading.Inside(panel,126,85,32,13) };
+            var b=new TextLine { Text="NEVE",Bounds=Reading.Inside(panel,160,85,34,13) };
+            var line=new TextLine { Words=new List<TextLine>{a,b} };
+            Check(Reading.GetName(new[]{line},panel)==shortName,"fragmentos próximos do mesmo nome");
+            line.Words.Insert(0,new TextLine {Text="X",Bounds=Reading.Inside(panel,116,85,8,11)});
+            Check(Reading.GetName(new[]{line},panel)=="","símbolo separado antes do nome");
+            line.Words.RemoveAt(0);
+            b.Bounds=Reading.Inside(panel,180,85,34,13);
+            Check(Reading.GetName(new[]{line},panel)=="","fragmentos distantes");
+
+            foreach(string name in new[]{shortName,longName})
+            using(var image=new Bitmap(source)) {
+                using(var g=Graphics.FromImage(image))
+                using(var font=new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel))
+                using(var mark=new Font("Segoe UI",12,FontStyle.Bold,GraphicsUnit.Pixel)) {
+                    g.FillRectangle(Brushes.Black,123,93,237,24);
+                    g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                    if(name==shortName) g.DrawString("X",mark,Brushes.Gray,127,96);
+                    g.DrawString(name,font,Brushes.White,136,95);
+                }
+                Check(reader.Panel(image,panel).Name==name,"OCR distingue marca na margem de X real em "+name);
+            }
+        }
         [MTAThread] static int Main(string[] args)
         {
             try {
                 var reader=new Reading(new ScreenText());
                 using(var image=new Bitmap(args[0])) {
                     var panel=Vision.FindPanel(image);
+                    TestNames(reader,image,panel);
                     var active=reader.Panel(image,panel);
                     Check(!active.Disable.IsEmpty && active.Enable.IsEmpty && !active.Inactive,"painel ativo");
                     Check(active.Name=="ArrobaTodos","nome da captura original");

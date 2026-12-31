@@ -15,6 +15,25 @@ namespace Vigia
         readonly string executable,receipt;
         string backup,installedDigest,previousDigest;
         internal bool RestartAfterInstall { get { return installedDigest!=null; } }
+        internal bool HasReceipt { get { return File.Exists(receipt); } }
+        internal bool SuccessorStarted { get; private set; }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processId);
+
+        // Transferir o direito de pedir foco enquanto a janela que recebeu o
+        // clique do usuário ainda existe. A nova instância aguarda o encerramento.
+        internal void StartSuccessor(RestartInfo session)
+        {
+            if(!RestartAfterInstall || SuccessorStarted) return;
+            try {
+                using(var child=Process.Start(session.StartInfo(executable))) {
+                    if(child==null) return;
+                    SuccessorStarted=true;
+                    AllowSetForegroundWindow(child.Id);
+                }
+            } catch(Exception) { } // Sem processo iniciado, Main tenta de novo após fechar.
+        }
 
         internal AppUpdate(string executablePath,string dataFolder)
         {

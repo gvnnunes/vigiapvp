@@ -38,7 +38,7 @@ namespace Vigia
             StartPosition=installed?FormStartPosition.CenterParent:FormStartPosition.CenterScreen;
             if(installed) {
                 ShowInTaskbar=false;
-                Shown+=delegate { BringToFront(); Activate(); };
+                UpdateFocus.OnOpen(this);
             }
             MaximizeBox=MinimizeBox=false;
             BackColor=Bg; ForeColor=Ink;

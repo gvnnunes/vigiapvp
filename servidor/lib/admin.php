@@ -122,6 +122,7 @@ function painel_topo(string $titulo, bool $logado = true): void
         <?php if ($logado): ?>
         <form class="linha" action="index.php" method="post">
             <?php painel_csrf(); ?>
+            <a href="falhas.php">Falhas</a>
             <a href="senha.php">Alterar senha</a>
             <button class="discreto" name="acao" value="sair">Sair</button>
         </form>

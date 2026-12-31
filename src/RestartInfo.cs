@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace Vigia
 {
@@ -29,6 +30,20 @@ namespace Vigia
                 data.Append('\n').Append(row.Key??"Nome").Append('\t').Append(row.Name);
             start.EnvironmentVariables[Variable]=data.ToString();
             return start;
+        }
+
+        internal static void WaitForPrevious(string instance)
+        {
+            // Apenas um reinício solicitado recebe a sessão. A abertura manual de
+            // uma segunda cópia continua restaurando a janela existente de imediato.
+            if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable(Variable))) return;
+            var watch=Stopwatch.StartNew();
+            while(watch.ElapsedMilliseconds<10000) {
+                Mutex previous;
+                if(!Mutex.TryOpenExisting(instance,out previous)) return;
+                previous.Dispose();
+                Thread.Sleep(40);
+            }
         }
 
         public static RestartInfo Take()

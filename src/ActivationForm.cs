@@ -76,8 +76,8 @@ namespace Vigia
             server.SetBounds(28,238,480,87);
             Controls.Add(server);
             Caption(server,serverHost,13,8,454,24,10f,Mint,true);
-            Caption(server,"O Vigia envia a chave e os nomes dos personagens incluídos "+
-                "no monitoramento a este servidor de licenças.",13,34,454,45,9.5f,Dim);
+            Caption(server,"O Vigia envia a chave, os nomes monitorados e, após uma "+
+                "falha, um relatório técnico sem capturas de tela.",13,34,454,45,9.5f,Dim);
 
             exit=ActionButton("Sair",28,80,Surface,Ink,3);
             exit.DialogResult=DialogResult.Cancel;

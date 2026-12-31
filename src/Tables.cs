@@ -17,6 +17,19 @@ namespace Vigia
         static readonly Color Blue=Color.FromArgb(144,201,255);
         static readonly Color Amber=Color.FromArgb(248,202,115);
 
+        sealed class SituationCell : DataGridViewTextBoxCell
+        {
+            sealed class AccessibleSituation : DataGridViewTextBoxCellAccessibleObject
+            {
+                internal AccessibleSituation(DataGridViewCell cell) : base(cell) {}
+                public override string Description { get { return Owner.ToolTipText.Replace('\n',' '); } }
+            }
+            protected override AccessibleObject CreateAccessibilityInstance()
+            {
+                return new AccessibleSituation(this);
+            }
+        }
+
         sealed class Grid : DataGridView
         {
             readonly Font regular=new Font("Segoe UI",9.5f);
@@ -66,6 +79,7 @@ namespace Vigia
                     AddColumn("PID",10,Dim,false);
                     AddColumn("Modo PvP",14,Dim,true);
                     AddColumn("Situação",22,Dim,false);
+                    Columns[3].CellTemplate=new SituationCell();
                     AddColumn("Leitura",12,Dim,false);
                     AddAction("PvP",12,Blue,Color.FromArgb(30,63,99));
                     AddAction("Vigia",10,Ink,Color.FromArgb(48,62,81));
@@ -84,8 +98,12 @@ namespace Vigia
                     EnabledChanged+=delegate { HideActionTip(); };
                     RowsRemoved+=delegate { HideActionTip(); };
                     CellValueChanged+=delegate(object sender,DataGridViewCellEventArgs e) {
-                        if(hovered!=null && e.RowIndex==hovered.RowIndex &&
-                            (e.ColumnIndex==0 || e.ColumnIndex==hovered.ColumnIndex)) HideActionTip();
+                        if(hovered==null || e.RowIndex!=hovered.RowIndex ||
+                            (e.ColumnIndex!=0 && e.ColumnIndex!=hovered.ColumnIndex)) return;
+                        var cell=hovered;
+                        HideActionTip();
+                        // O estado pode mudar mesmo quando o ponteiro está parado.
+                        if(cell is SituationCell) { hovered=cell; tipDelay.Start(); }
                     };
                     CellPainting+=PaintMode;
                 } else {
@@ -103,10 +121,10 @@ namespace Vigia
             {
                 HideActionTip();
                 bool action=e.RowIndex>=0 && e.ColumnIndex>=5;
-                // As colunas de texto mantêm as dicas nativas, inclusive quando há reticências.
-                ShowCellToolTips=!action;
+                bool explain=action || (e.RowIndex>=0 && e.ColumnIndex==3);
+                ShowCellToolTips=!explain;
                 Cursor=action?Cursors.Hand:Cursors.Default;
-                if(!action) return;
+                if(!explain) return;
                 hovered=Rows[e.RowIndex].Cells[e.ColumnIndex];
                 tipDelay.Start();
             }
@@ -276,6 +294,58 @@ namespace Vigia
             }
         }
 
+        static string SituationHint(string detail)
+        {
+            if(String.IsNullOrWhiteSpace(detail)) return "";
+            if(detail.StartsWith("Nova tentativa às ",StringComparison.Ordinal))
+                return "A última leitura ficou incompleta. Com o bot ligado,\no Vigia tenta ler esta janela de novo no horário indicado.";
+            switch(detail) {
+                case "Aguardando leitura": return "O Vigia encontrou a janela e ainda vai conferir o PvP.\nPara iniciar a leitura agora, use Ler personagens.";
+                case "Identificando…": return "O Vigia está procurando o painel PvP nesta janela\npara identificar o personagem e ler o contador de mortes.";
+                case "Lendo o nome…": return "O Vigia já reconheceu o estado do PvP e está\nprocurando o nome do personagem no painel.";
+                case "Nome pendente": return "O ícone indica o estado do PvP, mas o nome ainda\nnão foi confirmado. Use Ler personagens.";
+                case "Nome ilegível": return "O Vigia não conseguiu ler o nome no painel.\nDeixe o nome visível e use Ler personagens.";
+                case "Nome ilegível. Não foi possível conferir Fora do Vigia":
+                    return "Sem ler o nome, o Vigia não pôde verificar a lista\nde exclusões e bloqueou a alteração do PvP.";
+                case "Personagem não confirmado": return "O Vigia não conseguiu confirmar o personagem esperado\ne bloqueou o comando. Confira a conta com Ler personagens.";
+                case "Leitura pelo ícone": return "O Vigia conferiu o PvP pela cor do anel das espadas\nsem precisar abrir o painel do personagem.";
+                case "Painel lido": return "O Vigia consultou o painel do personagem para\nconferir o nome, o PvP e o contador de mortes.";
+                case "Painel já lido": return "Ao ligar o bot, o Vigia aproveitou uma leitura recente\ndesta janela sem precisar reabrir o painel.";
+                case "Estado incerto": return "A imagem não mostrou com segurança se o PvP\nestá ativo ou inativo. Use Ler personagens.";
+                case "Sem leitura recente": return "O Vigia perdeu a referência visual do PvP.\nConfira se a janela do jogo está disponível.";
+                case "Leitura parcial. Tente de novo": return "Faltou confirmar o nome ou o estado do PvP.\nConfira a janela e use Ler personagens novamente.";
+                case "Conferindo mudança": return "O ícone parece ter mudado de cor. O Vigia aguarda\noutra leitura antes de registrar a mudança.";
+                case "Mudança detectada": return "Duas leituras seguidas confirmaram uma mudança\nno PvP. O Vigia a registrou no histórico.";
+                case "Em combate": return "O jogo bloqueia a desativação do PvP até o fim\nda contagem de combate.";
+                case "Aguardando fim do combate": return "Há uma desativação pendente. O Vigia aguarda\no jogo liberar o botão para desativar o PvP.";
+                case "Ativando…": return "O Vigia está tentando ativar o PvP nesta janela.\nA mudança ainda precisa de confirmação.";
+                case "Desativando…": return "O Vigia está tentando desativar o PvP nesta janela.\nA mudança ainda precisa de confirmação.";
+                case "Ativação confirmada": return "Após o comando, o Vigia confirmou no jogo\nque o PvP está ativo.";
+                case "Desativação confirmada": return "Após o comando, o Vigia confirmou no jogo\nque o PvP está inativo.";
+                case "Já estava ativo": return "O PvP já estava ligado. O Vigia não precisou ativá-lo.";
+                case "Já estava inativo": return "O PvP já estava desligado. O Vigia não precisou desativá-lo.";
+                case "Aguardando servidor": return "O jogo registrou o pedido. Falta o servidor do jogo\nconfirmar a mudança do PvP.";
+                case "Conferindo pedido": return "O Vigia está verificando se um pedido anterior\nfoi aplicado, sem repetir o comando.";
+                case "Confirmado depois": return "Uma leitura posterior confirmou que o PvP\nficou no estado solicitado.";
+                case "Sem confirmação": return "O Vigia enviou o pedido, mas não conseguiu confirmar\no resultado. Confira o PvP antes de repetir o comando.";
+                case "Interrompido": return "O comando foi cancelado antes da confirmação.\nConfira o estado atual com Ler personagens.";
+                case "Leitura interrompida": return "A leitura parou antes de terminar. Use Ler personagens\npara atualizar os dados desta janela.";
+                case "Sem foco":
+                case "Sem foco na janela": return "O Vigia não conseguiu trazer o jogo para a frente.\nSelecione a janela e tente novamente.";
+                case "Sem imagem":
+                case "Sem imagem da janela": return "O Vigia não conseguiu capturar a imagem do jogo.\nRestaure a janela e tente novamente.";
+                case "Perda de foco ou imagem": return "A janela perdeu o foco ou deixou de mostrar a imagem.\nO Vigia interrompeu o comando antes do clique.";
+                case "Janela indisponível": return "O Vigia não conseguiu acessar esta janela do jogo.\nConfira se ela continua aberta e responde.";
+                case "Ícone não visível":
+                case "Espadas não localizadas": return "O Vigia não encontrou o ícone das espadas.\nConfira se o minimapa e os botões estão visíveis.";
+                case "Painel indisponível":
+                case "Painel PvP não abriu": return "O Vigia não conseguiu localizar o painel PvP.\nAbra o painel no jogo e use Ler personagens.";
+                case "Botão não reconhecido": return "O Vigia não conseguiu validar o botão de PvP.\nConfira se o painel está visível e o botão liberado.";
+                case "Clique bloqueado ou imagem mudou": return "O Vigia não pôde clicar com segurança. Deixe a janela\nem primeiro plano e evite mover o mouse durante a ação.";
+                default: return "Consulte Atividade do bot para ver os detalhes\nda última tentativa nesta janela.";
+            }
+        }
+
         public static void Rows(DataGridView grid,List<PlayerRow> data)
         {
             Update(grid,data.Count,delegate(int i,DataGridViewRow row) {
@@ -291,7 +361,8 @@ namespace Vigia
                 string action=PlayerAction(item);
                 Set(row,5,action);
                 Set(row,6,named?"Retirar":"Só janela");
-                row.Cells[3].ToolTipText=item.Detail;
+                string hint=SituationHint(item.Detail);
+                row.Cells[3].ToolTipText=hint.Length==0?"":item.Detail+"\n"+hint;
                 row.Cells[5].ToolTipText=ActionHint(action,item.Name);
                 row.Cells[6].ToolTipText=named?
                     "Retira "+item.Name+" do Vigia sem alterar o PvP.\nO nome fica salvo mesmo após fechar o jogo.\nPara voltar, use Fora do Vigia e escolha Reincluir.":

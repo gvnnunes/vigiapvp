@@ -59,6 +59,11 @@ try {
     if ($ClienteTeste) {
         $key | & $ClienteTeste --local "$url/api.php"
         if ($LASTEXITCODE) { throw 'Falha no cliente de teste C#.' }
+        $failures=Request-VigiaPage 'falhas.php'
+        if (!$failures.Contains('System.InvalidOperationException') -or !$failures.Contains('1 relatório ·') -or
+            !$failures.Contains('Vigia.LicenseSessionTests') -or $failures.Contains($key) -or
+            $failures.Contains('Mensagem privada de teste')) { throw 'Falha ao conferir o relatório recebido.' }
+        Write-Output 'Cliente C#, API de falhas e painel com apenas um registro por evento OK.'
     } else { Test-VigiaKey $key 200 @('Águia','Segundo') }
     Test-VigiaKey $key 200 @('áGUIA','Terceiro')
     $list = Request-VigiaPage 'chaves.php'
@@ -91,6 +96,7 @@ try {
     Write-Output 'Brasília UTC-3, navegação, alteração de senha com 10 caracteres e invalidação da senha antiga OK.'
     $null = Request-VigiaPage 'index.php' @{csrf=$token;acao='sair'}
     if ((Request-VigiaPage 'chaves.php').Contains($key)) { throw 'Consulta liberada após logout.' }
+    if ((Request-VigiaPage 'falhas.php') -notmatch 'name="senha"') { throw 'Acesso às falhas após logout.' }
     Write-Output 'Login, CSRF, geração pelo painel e CLI, API, vínculos, filtros, revogação e reativação OK.'
 } finally {
     $env:VIGIA_DB = $oldDb

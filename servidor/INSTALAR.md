@@ -2,6 +2,33 @@
 
 O executável consulta **https://tito.com.br/apps/alertas/api.php**. Instale o servidor e crie a primeira chave antes de distribuir o novo executável. A chave salva no Windows precisa de validação online.
 
+## Atualizar o painel existente para receber falhas
+
+Em uma instalação já configurada, preserve a pasta `dados/`, a senha, o banco, a configuração do Apache e o link simbólico. Não é preciso criar outra chave. Faça uma cópia de segurança privada do banco e da senha antes da atualização.
+
+Envie o ZIP para a pasta pessoal do usuário que executa os comandos. Por padrão, o exemplo usa o arquivo `Servidor-Vigia-PHP73.zip`. Ajuste o nome se tiver recebido um pacote incremental. Estes comandos localizam a instalação pelo link da pasta pública, inclusive quando o Vigia está na pasta pessoal do usuário da VPS.
+
+```bash
+(
+    set -eu
+    arquivo="$HOME/Servidor-Vigia-PHP73.zip"
+    publico=$(readlink -f /var/www/html/apps/alertas)
+    test "$(basename "$publico")" = public
+    destino=$(dirname "$publico")
+    test -f "$destino/lib/banco.php"
+    test -f "$destino/public/api.php"
+    sudo unzip -o "$arquivo" lib/falhas.php public/crash.php public/falhas.php \
+        public/painel.css lib/admin.php tests/falhas.php INSTALAR.md -d "$destino"
+    php "$destino/tests/falhas.php"
+)
+```
+
+O teste usa um SQLite temporário. A primeira visita à página **Falhas** ou o primeiro envio cria a tabela `falhas` no banco da instalação. Entre no [painel de falhas](https://tito.com.br/apps/alertas/falhas.php) e abra **Detalhes técnicos** para ver o código e os métodos registrados. Os horários exibidos são de Brasília (UTC−3).
+
+O aplicativo envia um relatório pelo endereço `/apps/alertas/crash.php` ao reabrir, após a validação da licença. A rota aceita apenas POST com JSON via HTTPS e uma chave ativa já utilizada. A chave serve para autenticação. A tabela de falhas guarda apenas o ID da licença, o identificador do evento, os horários, a versão, a origem, o tipo de exceção, o código e até 12 métodos da pilha de chamadas. Não inclui mensagens livres, nomes de personagens, capturas de tela ou caminhos locais.
+
+Uma interrupção indica que a sessão anterior terminou sem registrar a causa. Isso também pode acontecer após um desligamento do computador ou encerramento forçado. Nesse caso, o painel mostra a hora da última atividade registrada. A chave exibida é a usada no envio após a reabertura. Cada relatório tem limite de 16 KiB. A rota aceita até 100 eventos novos por chave por hora e confirma novamente um evento já recebido sem duplicá-lo. A validação em `api.php` continua independente desse envio.
+
 ## 1. Prepare a VPS
 
 O servidor usa PHP 7.3 com PDO SQLite, mbstring, JSON e sessões. Confira as extensões no PHP que atende o site e no terminal. O pacote foi testado com PHP 7.3.33. A [lista oficial de versões do PHP](https://www.php.net/eol.php) registra o fim do suporte ao 7.3 em dezembro de 2021. Planeje a atualização da VPS.
@@ -26,7 +53,7 @@ Mapeie apenas a subpasta `public/` para o endereço `https://tito.com.br/apps/al
 | `lib/` | Código PHP compartilhado, privado |
 | `bin/` | Comandos para uso no terminal |
 | `dados/` | Banco SQLite e hash da senha administrativa |
-| `tests/` | Testes isolados do banco e da senha |
+| `tests/` | Testes isolados do banco, da senha e do recebimento de falhas |
 
 Os comandos abaixo usam Linux com PHP executado por `www-data`. Ajuste esse usuário e o grupo ao PHP-FPM ou Apache da VPS. O usuário do PHP precisa ler o código e gravar em `dados`.
 
@@ -37,6 +64,7 @@ php -m
 sudo install -d -m 700 -o www-data -g www-data /srv/vigia/dados
 sudo -u www-data php tests/banco.php
 sudo -u www-data php tests/senha.php
+sudo -u www-data php tests/falhas.php
 sudo -u www-data php bin/senha.php
 sudo -u www-data php bin/criar.php
 ```
@@ -78,7 +106,7 @@ sudo ln -sT /srv/vigia/public "$site/apps/alertas"
 
 Se o endereço já existir, preserve o conteúdo e configure um mapeamento no servidor web. Confirme que `open_basedir`, se usado, permite os arquivos privados do Vigia. Em uma instalação com proxy HTTPS, configure o servidor para informar `HTTPS=on` ao PHP nas conexões seguras. A API e o painel recusam HTTP comum. A exceção de desenvolvimento é o servidor embutido do PHP em loopback.
 
-Configure um limite de tentativas de autenticação em `index.php` e `senha.php`. Restrinja o painel por IP ou VPN quando possível, mantendo a rota `api.php` acessível ao aplicativo. Mantenha cópias de segurança privadas de `dados`. O administrador pode consultar as chaves completas no SQLite e no painel.
+Configure um limite de tentativas de autenticação em `index.php` e `senha.php`. Restrinja o painel por IP ou VPN quando possível, mantendo as rotas `api.php` e `crash.php` acessíveis ao aplicativo. Mantenha cópias de segurança privadas de `dados`. O administrador pode consultar as chaves completas no SQLite e no painel.
 
 ## 3. Confira e use
 

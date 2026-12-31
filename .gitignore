@@ -25,6 +25,7 @@ atualizacao-pendente.txt
 servidor/dados/
 dados/
 logs/
+falhas/
 dist/
 .vs/
 .vscode/

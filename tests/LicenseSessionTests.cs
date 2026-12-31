@@ -135,8 +135,8 @@ namespace Vigia
             }
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken token)
             {
-                Check(message.RequestUri==LicenseSession.Endpoint,"endpoint");
-                message.RequestUri=address;
+                Check(message.RequestUri==LicenseSession.Endpoint || message.RequestUri==LicenseSession.CrashEndpoint,"endpoint");
+                message.RequestUri=message.RequestUri==LicenseSession.Endpoint?address:new Uri(address,"crash.php");
                 return base.SendAsync(message,token);
             }
         }
@@ -149,6 +149,11 @@ namespace Vigia
                     api.Track("Águia");
                     api.Track("Segundo");
                     Check(await api.Refresh() && !api.NeedsCheck,"vínculos locais");
+                    CrashReport report;
+                    try { throw new InvalidOperationException("Mensagem privada de teste"); }
+                    catch(InvalidOperationException failure) { report=CrashReport.Create("interface",failure); }
+                    Check(await api.SendCrash(report) && await api.SendCrash(report),
+                        "confirmar recebimento e repetição na API de falhas");
                 }
                 Console.WriteLine("Cliente C# e API local OK.");
                 return;
