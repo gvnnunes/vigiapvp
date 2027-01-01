@@ -110,6 +110,18 @@ namespace Vigia
             using (var combat = Source("combat.png"))
             {
                 CheckCombat(combat,panel);
+                foreach(int dx in new[]{-9,9})
+                using(var shifted=new Bitmap(panel)) {
+                    using(var g=Graphics.FromImage(shifted)) {
+                        g.FillRectangle(Brushes.Black,104,401,174,25);
+                        g.DrawImage(panel,new Rectangle(124+dx,405,139,19),
+                            new Rectangle(124,405,139,19),GraphicsUnit.Pixel);
+                    }
+                    var area=Vision.FindPanel(shifted);
+                    Check(Vision.FindDisable(shifted,area).Contains(192,414),"texto deslocado "+dx);
+                    using(var g=Graphics.FromImage(shifted)) g.FillRectangle(Brushes.Black,143+dx,406,23,17);
+                    Check(Vision.FindDisable(shifted,area).IsEmpty,"texto deslocado sem o prefixo "+dx);
+                }
                 Check(Vision.FindPanel(hud).IsEmpty && Vision.FindHud(panel).IsEmpty, "ícones trocados");
                 foreach (var s in new double[] { 1, .75, .8, .9, .95, 1.05, 1.1, 1.125,
                                                          1.2, 1.25, 1.33, 1.5, 1.75, 2 })

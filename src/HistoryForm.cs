@@ -300,7 +300,8 @@ namespace Vigia
             if(timeline.CurrentCell==null || timeline.CurrentCell.RowIndex>=events.Count) return "";
             var action=events[timeline.CurrentCell.RowIndex];
             return action.Time.ToString("dd/MM/yyyy HH:mm:ss.fff")+"   •   "+action.Name+" (PID "+action.Pid+")"+
-                Environment.NewLine+(action.Enable?"Ativação":"Desativação")+"   •   "+action.Origin+"   •   "+action.Outcome;
+                Environment.NewLine+(action.Enable?"Ativação":"Desativação")+"   •   "+action.Origin+"   •   "+action.Outcome+
+                (String.IsNullOrWhiteSpace(action.Timing)?"":Environment.NewLine+action.Timing);
         }
 
         void CopyText()

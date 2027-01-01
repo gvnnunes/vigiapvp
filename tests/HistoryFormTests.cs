@@ -65,15 +65,20 @@ namespace Vigia
                 string sent=Path.Combine(folder,error.id+".enviado.json");
                 File.WriteAllText(file,json.Serialize(error));
                 File.WriteAllText(Path.Combine(folder,old.id+".enviado.json"),json.Serialize(old));
+                const string timing="Fim observado 17:12:16.283 • Clique 17:12:16.537 • Demora 254 ms • Vigia minimizado sim";
                 Check(journal.Append(new Entry {Pid=1200,Name="Lince",Enable=true,Origin="Manual",Outcome="Confirmada"}) &&
-                    journal.Append(new Entry {Pid=2300,Name="Falcão",Enable=false,Origin="Morte PvP",Outcome="Confirmada"}),
+                    journal.Append(new Entry {Pid=2300,Name="Falcão",Enable=false,Origin="Morte PvP",Outcome="Confirmada",Timing=timing}),
                     "adicionar eventos de teste");
                 refresh.PerformClick();
                 Wait(form);
                 Check(grid.Visible && grid.RowCount==2 && copy.Enabled && ToCopy(form).Contains("Falcão") &&
                     ToCopy(form).Contains("Desativação") && ToCopy(form).Contains("Morte PvP"),"copiar evento mais recente");
+                Check((string)grid[4,0].Value=="Confirmada" && grid[4,0].ToolTipText.Contains("Demora 254 ms") &&
+                    grid[4,0].ToolTipText.Contains("Vigia minimizado sim") && ToCopy(form).Contains(timing),
+                    "medição na dica e na cópia sem ocupar espaço na grade");
                 grid.CurrentCell=grid[1,1];
                 Check(ToCopy(form).Contains("Lince") && ToCopy(form).Contains("1200"),"copiar registro selecionado");
+                Check(grid[4,1].ToolTipText=="" && !ToCopy(form).Contains(timing),"não misturar os tempos de outros registros");
                 tabs[0].PerformClick();
                 Check(list.Visible && list.Items.Count==2 && list.SelectedIndex==0 && !grid.Visible &&
                     status.Text.Contains("1 envio pendente"),"falhas e total pendente");

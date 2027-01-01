@@ -7,12 +7,13 @@ namespace Vigia
 {
     internal sealed class Preferences
     {
-        public const int DefaultMinutes=30, MaxMinutes=1440;
+        public const int DefaultMinutes=15, MaxMinutes=1440;
         public bool Enabled { get; private set; }
+        public bool Individual { get; private set; }
         public int Minutes { get; private set; }
         public string Error { get; private set; }
         public bool MinimizeToTray { get; private set; }
-        readonly string path,trayPath;
+        readonly string path,trayPath,deathPath;
         readonly object gate=new object();
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
 
@@ -27,6 +28,7 @@ namespace Vigia
                 folder=Path.GetFullPath(folder);
                 path=Path.Combine(folder,"preferencias.ini");
                 trayPath=Path.Combine(folder,"bandeja.ini");
+                deathPath=Path.Combine(folder,"morte-pvp.ini");
                 string[] lines=File.ReadAllLines(path,Utf8);
                 int minutes;
                 // Validar o arquivo inteiro antes de autorizar uma reativação.
@@ -43,8 +45,13 @@ namespace Vigia
               catch(DirectoryNotFoundException) { }
               catch(Exception e) { Error="Reativação desabilitada. "+e.Message; }
 
-            // Ler a opção da janela mesmo quando a reativação não estiver configurada.
+            // A 1.0.9 exige exatamente três linhas em preferencias.ini. Ler as
+            // demais opções separadamente, mesmo sem reativação configurada.
             if(trayPath==null) return;
+            try {
+                string[] lines=File.ReadAllLines(deathPath,Utf8);
+                Individual=lines.Length==2 && lines[0]=="[MortePvP]" && lines[1]=="Individual=1";
+            } catch(Exception) { Individual=false; }
             try {
                 string[] lines=File.ReadAllLines(trayPath,Utf8);
                 MinimizeToTray=lines.Length==2 && lines[0]=="[Janela]" && lines[1]=="MinimizarParaBandeja=1";
@@ -80,6 +87,17 @@ namespace Vigia
                 try {
                     WriteAtomic(trayPath,"[Janela]\r\nMinimizarParaBandeja="+(enabled?"1":"0")+"\r\n");
                     MinimizeToTray=enabled;
+                    return true;
+                } catch(Exception) { return false; }
+            }
+        }
+
+        public bool SaveIndividual(bool individual)
+        {
+            lock(gate) {
+                try {
+                    WriteAtomic(deathPath,"[MortePvP]\r\nIndividual="+(individual?"1":"0")+"\r\n");
+                    Individual=individual;
                     return true;
                 } catch(Exception) { return false; }
             }

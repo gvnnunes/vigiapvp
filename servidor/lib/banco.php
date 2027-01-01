@@ -82,6 +82,49 @@ function vigia_alterar(PDO $db, int $id, bool $ativa): bool
     return $alterar->rowCount() === 1;
 }
 
+function vigia_administrar(PDO $db, int $id, string $referencia, string $acao): bool
+{
+    if (!in_array($acao, ['revogar', 'reativar', 'excluir'], true)) {
+        throw new InvalidArgumentException('Ação inválida.');
+    }
+    $db->beginTransaction();
+    try {
+        // O SQLite pode reutilizar um ID excluído. Conferir a chave exibida no
+        // formulário para que uma aba antiga não altere uma licença diferente.
+        $consulta = $db->prepare('SELECT chave FROM chaves WHERE id = ?');
+        $consulta->execute([$id]);
+        $chave = $consulta->fetchColumn();
+        $consulta->closeCursor();
+        if ($chave === false || !hash_equals(hash('sha256', $chave), $referencia)) {
+            $db->rollBack();
+            return false;
+        }
+        if ($acao === 'excluir') {
+            // Em algumas instalações a tabela só é criada no primeiro relatório.
+            if ($db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'falhas'")->fetchColumn()) {
+                $db->prepare('DELETE FROM falhas WHERE chave_id = ?')->execute([$id]);
+            }
+            $db->prepare('DELETE FROM personagens WHERE chave_id = ?')->execute([$id]);
+            $excluir = $db->prepare('DELETE FROM chaves WHERE id = ? AND chave = ?');
+            $excluir->execute([$id, $chave]);
+            $alterou = $excluir->rowCount() === 1;
+        } else {
+            $alterou = vigia_alterar($db, $id, $acao === 'reativar');
+        }
+        if (!$alterou) {
+            $db->rollBack();
+            return false;
+        }
+        $db->commit();
+        return true;
+    } catch (Throwable $erro) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $erro;
+    }
+}
+
 function vigia_validar(PDO $db, string $chave, array $personagens = []): bool
 {
     if (count($personagens) > 64) {

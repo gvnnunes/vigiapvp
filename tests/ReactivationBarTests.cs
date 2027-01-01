@@ -21,7 +21,7 @@ namespace Vigia
                 var steps=bar.Controls.OfType<Button>().OrderBy(b=>b.Left).ToArray();
                 int changes=0;
                 bar.Changed+=delegate { changes++; };
-                Check(bar.Minutes==30 && !bar.Automatic && input.Text=="30","valor inicial");
+                Check(bar.Minutes==15 && !bar.Automatic && input.Text=="15","valor inicial");
                 toggle.Checked=true;
                 Check(bar.Automatic && changes==1,"ligar pela chave");
                 input.Text="14";

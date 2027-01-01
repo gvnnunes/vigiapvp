@@ -80,7 +80,7 @@ namespace Vigia
             Check(moved.ReadRemoved().Removed.Count==0,"sem nome, ignorar PID reutilizado");
             var fresh=new LocalData(Path.Combine(root,"outro perfil"),portable,errors.Add,timestamp);
             prefs=new Preferences(fresh.Folder);
-            Check(!prefs.Enabled && prefs.Minutes==30 && !prefs.MinimizeToTray && fresh.ReadRemoved()==null &&
+            Check(!prefs.Enabled && prefs.Minutes==15 && !prefs.MinimizeToTray && fresh.ReadRemoved()==null &&
                 new Journal(fresh.Folder).Recent(10).Count==0,"isolar usuários");
             Check(errors.Count==0,String.Join(" • ",errors));
         }

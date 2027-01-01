@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -49,6 +50,21 @@ namespace Vigia
                         Outcome=new String('ê',300)})) throw new IOException(log.Error);
                 });
                 Check(log.Recent(100).Count==44 && log.Recent(2).Count==2,"gravações simultâneas e leitura parcial");
+                const string timing="Fim observado 17:12:16.283 • Clique 17:12:16.537 • Demora 254 ms • Vigia minimizado sim";
+                second.Timing=timing;
+                Check(log.Append(second),"salvar horário do clique");
+                string[] fields=File.ReadLines(log.FilePath).Last().Split('\t');
+                Check(fields.Length==6 && fields[5].StartsWith(second.Outcome) && fields[5].Contains(timing),
+                    "resultado e medição na sexta coluna");
+                entries=new Journal(dir).Recent(100);
+                Check(entries.Count==45 && entries[0].Timing==timing && entries[0].Outcome==second.Outcome &&
+                    entries[43].Timing==null && entries[43].Outcome==second.Outcome,
+                    "registros com e sem medição coexistem");
+                second.Timing="=teste\t\r\n"+new string('á',350);
+                Check(log.Append(second),"salvar detalhe com caracteres de controle");
+                fields=File.ReadLines(log.FilePath).Last().Split('\t');
+                Check(fields.Length==6 && fields[5].Contains("'=teste   ") && log.Recent(1)[0].Timing.Length==300,
+                    "sanitização e limite da medição");
                 var invalid=new Journal(log.FilePath);
                 Check(!invalid.Append(first) && invalid.Error.Length>0,"pasta inválida");
                 Console.WriteLine("Journal: {0} testes OK.",checks);

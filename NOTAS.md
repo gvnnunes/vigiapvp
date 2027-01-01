@@ -1,3 +1,39 @@
+## 1.0.15
+
+- Nas desativações, o Vigia registra quando observa o fim da contagem de combate, quando reconhece o botão e quando envia o clique. O intervalo aparece em milissegundos.
+- O registro informa se o Vigia estava minimizado ou na bandeja. Se o botão já estava disponível, a medição começa na leitura do botão.
+- Consulte os horários em Atividade do bot ou passe o mouse sobre o resultado no histórico de PvP. A opção Copiar registro também inclui os detalhes.
+
+## 1.0.14
+
+- Ao terminar a contagem de combate, o Vigia procura o botão Desativar Modo PvP em vários quadros consecutivos, sem fechar o painel durante a transição.
+- Quando reconhece o botão, o Vigia confere o personagem e os avisos de combate ou de pedido pendente antes de clicar.
+- O mecanismo de foco continua igual ao da 1.0.13.
+
+## 1.0.13
+
+- O Vigia voltou a usar o método de foco da 1.0.9. Quando o primeiro pedido falha, ele tenta trazer a janela do jogo para a frente pelo UI Automation do Windows.
+- A leitura dos botões e o acompanhamento de várias contas em combate seguem como na 1.0.12.
+
+## 1.0.12
+
+- Com o Vigia minimizado, as tentativas de trazer o jogo para a frente são mais curtas. O clique continua exigindo que a janela certa esteja em primeiro plano.
+- Se uma conta continua em combate ou demora a responder, o Vigia acompanha as outras e dá prioridade às desativações pendentes.
+- O Vigia voltou a aceitar o texto claro de Ativar Modo PvP como na 1.0.9 e aguarda o botão Desativar aparecer no painel após a contagem de combate.
+
+## 1.0.11
+
+- Ao ativar o PvP, o Vigia aguarda o botão ficar legível no painel aberto e confere novamente o personagem antes de clicar.
+- O reconhecimento do botão aceita o ícone de energia junto ao texto e palavras que o Windows leu em blocos separados.
+- O histórico diferencia uma falha de leitura de um clique bloqueado por mudança de imagem ou de foco.
+
+## 1.0.10
+
+- Em Morte PvP, escolha entre desativar todos os personagens incluídos e desativar só quem morreu. O Vigia salva a escolha neste computador.
+- Com a reativação automática individual, cada personagem tem seu próprio contador na coluna Reativar em. Passe o mouse sobre a coluna para ver o horário da última leitura.
+- O modo Desativar todos continua usando um único prazo, que começa quando todas as contas estão com o PvP inativo.
+- O prazo padrão de reativação passa a ser de 15 minutos. Intervalos já salvos são mantidos.
+
 ## 1.0.9
 
 - Abra Histórico para consultar falhas, copiar os detalhes técnicos e ver o log de PvP e a atividade da sessão. A opção Reiniciar continua no menu da bandeja.

@@ -107,6 +107,7 @@ namespace Vigia
         bool taskbarReady;
         readonly Label state,indicator,summary,foot;
         readonly ReactivationBar options;
+        readonly DeathScopePicker deathScope;
         readonly LocalData data;
         readonly Preferences preferences;
         readonly Reactivation timer=new Reactivation();
@@ -127,7 +128,8 @@ namespace Vigia
         Task licenseCheck;
         CancellationTokenSource cancel;
         Task worker,passive;
-        DateTime nextRead;
+        DateTime nextRead,nextCountdown;
+        bool showingCountdowns;
         volatile string message="";
         volatile bool running;
         bool closing,monitoring;
@@ -210,14 +212,17 @@ namespace Vigia
             options=new ReactivationBar(preferences.Enabled,preferences.Minutes) {
                 Location=new Point(24,160),Anchor=Across };
             Controls.Add(options);
-            timer.Configure(preferences.Enabled,preferences.Minutes);
+            ConfigureTimer();
             options.Changed+=SaveOptions;
             options.EditingChanged+=delegate { timer.Editing=options.Editing; };
             if(preferences.Error.Length>0) Tell(preferences.Error);
             LabelAt(this,"Personagens",21,244,150,28,13,Ink,true);
-            summary=LabelAt(this,"",169,247,717,24,9.5f,Dim,false);
+            summary=LabelAt(this,"",156,247,394,24,9f,Dim,false);
             summary.TextAlign=ContentAlignment.MiddleRight;
             summary.Anchor=Across;
+            deathScope=new DeathScopePicker(preferences.Individual) { Location=new Point(564,240) };
+            deathScope.Changed+=SaveDeathScope;
+            Controls.Add(deathScope);
             roster.SetBounds(24,282,862,198);
             roster.Anchor=Across;
             Controls.Add(roster);
@@ -458,7 +463,7 @@ namespace Vigia
                 if(selected.Name.Length==0 || selected.Mode==Ring.Unknown) Request(Work.Identify);
                 else Request(selected.Mode==Ring.Blue?Work.EnableAll:Work.DisableAll,selected);
             } else if(e.ColumnIndex==6 && board.Exclude(selected)) {
-                timer.Reset();
+                timer.ResetFor(selected.Key);
                 data.SaveRemoved(board.Removed());
                 Tell(selected.Name.Length==0?"Janela "+selected.Pid+" retirada até fechar o jogo. Para salvar pelo nome, leia o personagem primeiro.":
                     selected.Name+" foi retirado por nome. Use Fora do Vigia para reincluir.");
@@ -481,7 +486,7 @@ namespace Vigia
                 string detail=named?"Salvo por nome"+(item.Pid>0?" • PID "+item.Pid:""):"Até fechar o jogo";
                 excludedMenu.Add(MenuAction.Removed,name,detail,delegate {
                     if(!board.Restore(item)) return;
-                    timer.Reset();
+                    if(!timer.Individual) timer.Reset();
                     data.SaveRemoved(board.Removed());
                     nextRead=DateTime.MinValue;
                     Tell("De volta ao Vigia • "+name+".");
@@ -490,18 +495,38 @@ namespace Vigia
             }
             excludedMenu.OpenBelow(excluded);
         }
+        void ConfigureTimer()
+        {
+            timer.Configure(preferences.Enabled,preferences.Minutes,preferences.Individual);
+            options.SetIndividual(preferences.Individual);
+            boardVersion=-1;
+        }
+        void SaveDeathScope(object sender,EventArgs e)
+        {
+            if(!preferences.SaveIndividual(deathScope.Individual)) {
+                deathScope.Restore(preferences.Individual);
+                Tell("Não foi possível salvar a opção de morte PvP. A escolha anterior foi mantida.");
+                return;
+            }
+            ConfigureTimer();
+            Tell((preferences.Individual?"Morte PvP • desativar somente quem morreu.":
+                "Morte PvP • desativar todos os personagens incluídos.")+
+                (monitoring && timer.Enabled?" Contagem reiniciada.":""));
+            UpdateBanner();
+        }
         void SaveOptions(object sender,EventArgs e)
         {
             timer.Reset();
             bool saved=preferences.Save(options.Automatic,options.Minutes);
-            timer.Configure(preferences.Enabled,preferences.Minutes);
+            ConfigureTimer();
             if(!saved) {
                 options.Restore(false,preferences.Minutes);
                 Tell(preferences.Error);
                 return;
             }
             Tell(preferences.Enabled?"Reativação automática em "+preferences.Minutes+
-                " min após confirmar todas as contas inativas.":"Reativação automática desligada.");
+                (preferences.Individual?" min por personagem com PvP inativo.":
+                " min após confirmar todas as contas inativas."):"Reativação automática desligada.");
         }
         void SelectPage(bool history)
         {
@@ -566,6 +591,7 @@ namespace Vigia
                 job==Work.Identify?"Identificando os personagens…":"Verificando as janelas sem cliques…";
             cancel=new CancellationTokenSource();
             var token=cancel.Token;
+            IntPtr vigia=Handle;
             worker=Task.Factory.StartNew(delegate {
                 try {
                     token.ThrowIfCancellationRequested();
@@ -573,7 +599,8 @@ namespace Vigia
                     var ocr=new ScreenText();
                     Tell(ocr.Status);
                     if(!ocr.Ready) { message=ocr.Status; return; }
-                    var guard=new Guard(new Desktop(token,w=>license.Active && board.Included(w)),ocr,Tell,s=>message=s,token,board);
+                    var guard=new Guard(new Desktop(token,w=>license.Active && board.Included(w)),ocr,Tell,s=>message=s,token,board,
+                        minimized:()=>Desktop.MinimizedState(vigia));
                     if(job==Work.Protect) {
                         Tell("Bot ligado. Conferindo as janelas do jogo.");
                         running=true;
@@ -645,7 +672,8 @@ namespace Vigia
             bool starting=busy && monitoring && !running && !stopping;
             bool countdown=watching && timer.CountingDown;
             var mode=!watching?BotState.Off:countdown?BotState.Countdown:BotState.Watching;
-            string title=stopping?"PARANDO…":countdown?"BOT LIGADO  •  PvP EM ESPERA":
+            string title=stopping?"PARANDO…":countdown && timer.Individual?"BOT LIGADO  •  REATIVAÇÃO INDIVIDUAL":
+                countdown?"BOT LIGADO  •  PvP EM ESPERA":
                 watching?"BOT LIGADO":starting?"INICIANDO…":"BOT DESLIGADO";
             if(indicator.Text!=title) {
                 indicator.Text=title;
@@ -662,7 +690,7 @@ namespace Vigia
             state.Text=stopping?"Aguardando interrupção segura…":message;
             bool error=preferences.Error.Length>0;
             options.ShowStatus(error?"Erro nas preferências • veja Atividade":
-                !timer.Enabled?"O prazo começa com todas as contas sem PvP.":
+                !timer.Enabled?(timer.Individual?"Cada personagem tem seu próprio prazo.":"O prazo começa com todas as contas sem PvP."):
                 !watching?"Ligue o bot para iniciar a contagem.":timer.Status,error);
             toggle.Text=!busy?"Ligar bot":monitoring?"Parar bot   ·   F8":"Interromper   ·   F8";
             toggle.ForeColor=busy?Ink:Bg;
@@ -710,17 +738,23 @@ namespace Vigia
                 if(closing) { Close(); return; }
             }
             UpdateBanner();
-            if(board.Version!=boardVersion) {
+            bool perPlayer=monitoring && running && timer.Enabled && timer.Individual;
+            if(board.Version!=boardVersion || perPlayer!=showingCountdowns ||
+                (perPlayer && DateTime.UtcNow>=nextCountdown)) {
                 boardVersion=board.Version;
+                showingCountdowns=perPlayer;
+                nextCountdown=DateTime.UtcNow.AddMilliseconds(250);
                 var list=board.Players();
-                Tables.Rows(roster,list);
+                Tables.Rows(roster,list,perPlayer?timer:null);
                 int outside=board.Removed().Count;
                 excluded.Count=outside;
                 int named=list.FindAll(p=>p.Name.Length>0).Count;
                 int red=list.FindAll(p=>p.Mode==Ring.Red).Count;
                 int blue=list.FindAll(p=>p.Mode==Ring.Blue).Count;
-                summary.Text=String.Format("{0} de {1} identificados      •      {2} ativos      •      {3} inativos      •      {4} incertos",
-                    named,list.Count,red,blue,list.Count-red-blue);
+                int unknown=list.Count-red-blue;
+                summary.Text=named+"/"+list.Count+(list.Count==1?" identificado":" identificados")+
+                    "   •   "+red+(red==1?" ativo":" ativos")+"   •   "+blue+(blue==1?" inativo":" inativos")+
+                    "   •   "+unknown+(unknown==1?" incerto":" incertos");
             }
             if(board.HistoryVersion!=entriesVersion) {
                 entriesVersion=board.HistoryVersion;

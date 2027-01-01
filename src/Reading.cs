@@ -145,6 +145,35 @@ namespace Vigia
             if(Regex.IsMatch(label,@"^[ocqi0]?ativarmodopvp$")) return Ring.Blue;
             return Ring.Unknown;
         }
+        static void ReadAlerts(PanelInfo info,Rectangle p,IEnumerable<TextLine> lines)
+        {
+            foreach(var l in lines) {
+                if(l.Bounds.Top<p.Y+p.Height*.78) continue;
+                string label=Words(l.Text);
+                if (label.Contains("desliga ao sair de combate") || label.Contains("aguardando o servidor")
+                    || label.Contains("pedido guardado") || label.Contains("pedido enviado")) info.Queued=true;
+                if (label.Contains("em combate pvp") || label.Contains("pode desligar em")
+                    || Regex.IsMatch(label,@"\bdesativar em \d")) info.InCombat=true;
+            }
+        }
+
+        // Após o combate, se o modelo reconhece o botão inteiro, reler só o nome
+        // e a área de avisos. Uma leitura incompleta volta à análise do painel.
+        internal PanelInfo AfterCombat(Bitmap frame,Rectangle p)
+        {
+            var button=Vision.FindDisable(frame,p);
+            if(button.IsEmpty || !new Rectangle(Point.Empty,frame.Size).Contains(p)) return Panel(frame,p);
+            var nameArea=Inside(p,118,77,230,28);
+            var name=ReadName(frame,p,ocr.Read(frame,nameArea,1080.0/p.Width,false));
+            if(name.Length==0) return Panel(frame,p);
+            var lines=ocr.Read(frame,Inside(p,10,332,340,92),1080.0/p.Width,false);
+            if(lines.Count==0) return Panel(frame,p);
+            var info=new PanelInfo {Name=name};
+            ReadAlerts(info,p,lines);
+            info.InCombat=!info.Queued && (info.InCombat || Vision.InCombat(frame,p));
+            if(!info.InCombat && !info.Queued) info.Disable=button;
+            return info;
+        }
         public PanelInfo Panel(Bitmap frame, Rectangle p)
         {
             var info=new PanelInfo();
@@ -169,14 +198,7 @@ namespace Vigia
             }
             if (!count.HasValue || !fromOcr.HasValue || count==fromOcr)
                 info.Deaths=count ?? fromOcr;
-            foreach(var l in lines) {
-                string label=Words(l.Text);
-                if(l.Bounds.Top<p.Y+p.Height*.78) continue;
-                if (label.Contains("desliga ao sair de combate") || label.Contains("aguardando o servidor")
-                    || label.Contains("pedido guardado") || label.Contains("pedido enviado")) info.Queued=true;
-                if (label.Contains("em combate pvp") || label.Contains("pode desligar em")
-                    || Regex.IsMatch(label,@"\bdesativar em \d")) info.InCombat=true;
-            }
+            ReadAlerts(info,p,lines);
             // Um pedido já guardado pelo servidor não precisa de um segundo clique.
             info.InCombat=!info.Queued && (info.InCombat || Vision.InCombat(frame,p));
             if(info.InCombat) return info;
@@ -194,39 +216,67 @@ namespace Vigia
 
         // O ícone de energia pode ser lido como uma única letra. A palavra "Ativar"
         // precisa iniciar o rótulo inteiro, nunca ser o fim de "Desativar".
-        static int ReadAction(IEnumerable<TextLine> lines,Rectangle p,out bool hasPrefix)
+        internal static int ReadAction(IEnumerable<TextLine> lines,Rectangle p,out bool hasPrefix)
+        {
+            bool exact;
+            return ReadAction(lines,p,out hasPrefix,out exact);
+        }
+        static int ReadAction(IEnumerable<TextLine> lines,Rectangle p,out bool hasPrefix,out bool exact)
         {
             Rectangle band=Inside(p,18,382,324,36);
             Rectangle middle=Inside(p,158,390,48,22);
             var text=lines.Where(l=>band.Contains(Center(l.Bounds)))
                           .OrderBy(l=>l.Bounds.Left).ToList();
-            string label=Words(String.Join(" ",text.Select(l=>l.Text)));
-            hasPrefix=label.Replace(" ","").Contains("desativar");
-            if(!text.Any(l=>middle.Contains(Center(l.Bounds)))) return 0;
-            if(Regex.IsMatch(label,@"^(?:[ocqi0] )?desativar ?modo ?pvp$")) return -1;
-            return Regex.IsMatch(label,@"^(?:[ocqi0] )?ativar ?modo ?pvp$")?1:0;
+            string words=Words(String.Join(" ",text.Select(l=>l.Text)));
+            string label=words.Replace(" ","");
+            exact=false;
+            hasPrefix=label.Contains("desativar");
+            if(text.Count==0) return 0;
+            // O Windows pode separar o ícone, o verbo e o restante em blocos.
+            // A linha inteira precisa estar centralizada, próxima e alinhada.
+            Rectangle bounds=text[0].Bounds;
+            foreach(var part in text.Skip(1)) {
+                if(part.Bounds.Left-bounds.Right>p.Width*.045 ||
+                    Math.Abs(Center(part.Bounds).Y-Center(bounds).Y)>p.Width*.015) return 0;
+                bounds=Rectangle.Union(bounds,part.Bounds);
+            }
+            if(!middle.Contains(Center(bounds))) return 0;
+            if(Regex.IsMatch(label,@"^[ocqi0]?desativarmodopvp$")) return -1;
+            exact=text.Any(l=>middle.Contains(Center(l.Bounds))) &&
+                Regex.IsMatch(words,@"^(?:[ocqi0] )?ativar ?modo ?pvp$");
+            return Regex.IsMatch(label,@"^[ocqi0]?ativarmodopvp$")?1:0;
+        }
+        internal static int ButtonAction(Rectangle p,Func<int,IEnumerable<TextLine>> read)
+        {
+            int on=0,off=0;
+            bool anyPrefix=false,clear=false;
+            // Como na 1.0.9, basta um rótulo exato nas três primeiras leituras
+            // sem sinal de "Desativar". Para fragmentos e zoom extra, exigir duas.
+            for(int i=0;i<5;i++) {
+                bool prefix,exact;
+                int action=ReadAction(read(i),p,out prefix,out exact);
+                anyPrefix|=prefix;
+                if(i<3 && exact) clear=true;
+                if(action>0) on++;
+                if(action<0) off++;
+                if(on>0 && anyPrefix) return 0;
+                if(i<2) continue;
+                if(off>=2) return -1;
+                if(clear || on>=2) return 1;
+            }
+            return 0;
         }
         void ReadButton(Bitmap frame,Rectangle p,List<TextLine> panelLines,PanelInfo info)
         {
-            Rectangle band=Inside(p,18,382,324,36);
-            int on=0,off=0;
-            bool allowEnable=false;
-            bool anyPrefix=false;
-            // Na falta do modelo visual, exigir duas leituras concordantes de
-            // "Desativar Modo PvP", centradas, sem dígitos nem comando oposto.
-            for(int i=0;i<4;i++) {
-                var lines=i==0?panelLines:ocr.Read(frame,band,(i==3?1980.0:1440.0)/p.Width,i==2);
-                bool prefix;
-                int action=ReadAction(lines,p,out prefix);
-                anyPrefix|=prefix;
-                if(action>0) on++;
-                if(action<0) off++;
-                if(i==2) allowEnable=on>0;
-                if(i==2 && (on>0 || off>=2)) break;
-            }
+            int action=ButtonAction(p,i=>{
+                if(i==0) return panelLines;
+                var area=i==4?Inside(p,60,387,240,27):Inside(p,18,382,324,36);
+                double zoom=i==4?1800.0:i==3?1980.0:1440.0;
+                return ocr.Read(frame,area,zoom/p.Width,i==2 || i==4);
+            });
             Rectangle button=Inside(p,12,380,336,40);
-            if(off>=2 && on==0) info.Disable=button;
-            else if(allowEnable && !anyPrefix) info.Enable=button;
+            if(action<0) info.Disable=button;
+            else if(action>0) info.Enable=button;
         }
 
         // Um nome no grupo, um abate do próprio personagem ou uma frase no chat não são uma morte.

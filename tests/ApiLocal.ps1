@@ -76,9 +76,13 @@ try {
     if (!$list.Contains($key) -or $list.Contains($unused) -or !$list.Contains('Segundo') -or !$list.Contains('Terceiro') -or
         ([regex]::Matches($list,'(?i)águia')).Count -ne 1) { throw 'Erro nos personagens vinculados ou no filtro de usadas.' }
     if (!(Request-VigiaPage 'chaves.php?filtro=todas').Contains($unused)) { throw 'Chave não usada ausente.' }
-    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=2;acao='revogar'}
+    if ($list -notmatch 'name="referencia" value="([a-f0-9]{64})"' -or !$list.Contains('Excluir definitivamente')) {
+        throw 'Confirmação de exclusão ausente.'
+    }
+    $refChave = $Matches[1]
+    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=2;acao='revogar';referencia=$refChave}
     Test-VigiaKey $key 403 @('Ignorado')
-    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=2;acao='reativar'}
+    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=2;acao='reativar';referencia=$refChave}
     Test-VigiaKey $key 200
     $listing = (& $Php @PhpArgs (Join-Path $app 'bin\listar.php')) -join ' '
     if ($LASTEXITCODE -or $listing -notmatch 'Segundo' -or $listing -match 'Ignorado') { throw 'Consulta por CLI incorreta.' }
@@ -94,8 +98,24 @@ try {
     if (!$logged.Contains($key)) { throw 'A senha de 10 caracteres não funcionou.' }
     $token = Get-VigiaToken $logged
     Write-Output 'Brasília UTC-3, navegação, alteração de senha com 10 caracteres e invalidação da senha antiga OK.'
+    $null = Request-VigiaPage 'chaves.php' @{csrf='incorreto';id=2;acao='excluir';referencia=$refChave} 403
+    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=2;acao='excluir'} 400
+    $null = Request-VigiaPage 'chaves.php' @{csrf=$token;id=1;acao='excluir';referencia=$refChave} 404
+    $null = Request-VigiaPage 'chaves.php?acao=excluir&id=2'
+    Test-VigiaKey $key 200
+    $delete = @{csrf=$token;id=2;acao='excluir';referencia=$refChave;filtro='todas'}
+    $after = Request-VigiaPage 'chaves.php' $delete
+    if ($after.Contains($key) -or !$after.Contains($unused) -or !$after.Contains('Chave #2 excluída.')) {
+        throw 'Exclusão não preservou as demais chaves ou o filtro.'
+    }
+    Test-VigiaKey $key 403
+    $replacement = & $Php @PhpArgs (Join-Path $app 'bin\criar.php')
+    if ($LASTEXITCODE) { throw 'Falha ao recriar chave por CLI.' }
+    $null = Request-VigiaPage 'chaves.php' $delete 404
+    Test-VigiaKey $replacement 200
+    Write-Output 'Exclusão com confirmação, CSRF, invalidação pela API e prevenção de envio antigo OK.'
     $null = Request-VigiaPage 'index.php' @{csrf=$token;acao='sair'}
-    if ((Request-VigiaPage 'chaves.php').Contains($key)) { throw 'Consulta liberada após logout.' }
+    if ((Request-VigiaPage 'chaves.php').Contains($replacement)) { throw 'Consulta liberada após logout.' }
     if ((Request-VigiaPage 'falhas.php') -notmatch 'name="senha"') { throw 'Acesso às falhas após logout.' }
     Write-Output 'Login, CSRF, geração pelo painel e CLI, API, vínculos, filtros, revogação e reativação OK.'
 } finally {

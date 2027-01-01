@@ -9,14 +9,27 @@ $db = vigia_db();
 if ($post) {
     $acao = $_POST['acao'] ?? '';
     $id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-    if (!$id || !in_array($acao, ['revogar', 'reativar'], true)) {
+    $referencia = $_POST['referencia'] ?? null;
+    $resultados = ['revogar' => 'revogada', 'reativar' => 'reativada', 'excluir' => 'excluída'];
+    if (!$id || !is_string($acao) || !isset($resultados[$acao]) ||
+        !is_string($referencia) || !preg_match('/\A[a-f0-9]{64}\z/', $referencia)) {
         painel_erro(400, 'Ação ou chave inválida.');
     }
-    if (!vigia_alterar($db, $id, $acao === 'reativar')) {
-        painel_erro(404, 'A chave não foi encontrada.');
+    if (!vigia_administrar($db, $id, $referencia, $acao)) {
+        painel_erro(404, 'A chave não foi encontrada. Atualize a lista e tente novamente.');
     }
-    $_SESSION['aviso'] = 'Chave #' . $id . ($acao === 'reativar' ? ' reativada.' : ' revogada.');
+    $_SESSION['aviso'] = 'Chave #' . $id . ' ' . $resultados[$acao] . '.';
     painel_ir($todas ? 'chaves.php?filtro=todas' : 'chaves.php');
+}
+
+function campos_acao(array $chave, bool $todas): void
+{
+    painel_csrf();
+    ?>
+    <input type="hidden" name="id" value="<?= $chave['id'] ?>">
+    <input type="hidden" name="referencia" value="<?= hash('sha256', $chave['chave']) ?>">
+    <input type="hidden" name="filtro" value="<?= $todas ? 'todas' : 'utilizadas' ?>">
+    <?php
 }
 
 function data_brasilia(?string $data): string
@@ -79,13 +92,22 @@ painel_topo('Chaves de ativação');
         <details class="alterar">
             <summary class="<?= $c['ativa'] ? 'alerta' : '' ?>"><?= $c['ativa'] ? 'Revogar' : 'Reativar' ?></summary>
             <form action="chaves.php" method="post">
-                <?php painel_csrf(); ?>
-                <input type="hidden" name="id" value="<?= $c['id'] ?>">
-                <input type="hidden" name="filtro" value="<?= $todas ? 'todas' : 'utilizadas' ?>">
+                <?php campos_acao($c, $todas); ?>
                 <p><?= $c['ativa'] ? 'Bloquear as próximas validações desta chave?' : 'Liberar novamente esta chave?' ?></p>
                 <button name="acao" value="<?= $c['ativa'] ? 'revogar' : 'reativar' ?>" class="<?= $c['ativa'] ? 'perigo' : '' ?>">
                     <?= $c['ativa'] ? 'Confirmar revogação' : 'Confirmar reativação' ?>
                 </button>
+            </form>
+        </details>
+        <details class="alterar">
+            <summary class="alerta">Excluir</summary>
+            <form action="chaves.php" method="post">
+                <?php campos_acao($c, $todas); ?>
+                <p>Excluir a chave <strong>#<?= $c['id'] ?></strong> com final
+                    <strong><?= painel_html(substr($c['chave'], -8)) ?></strong>?</p>
+                <p>Ela perderá a validade. Os vínculos de personagens e os relatórios de falhas desta chave
+                    serão apagados. Essa ação é irreversível.</p>
+                <button class="perigo" name="acao" value="excluir">Excluir definitivamente</button>
             </form>
         </details>
     </div>

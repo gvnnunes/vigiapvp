@@ -26,9 +26,10 @@ namespace Vigia
             public readonly int[] Clicks = new int[4], ClickTime = new int[4];
             public readonly CancellationTokenSource Stop = new CancellationTokenSource();
             public int Time, Release = 8000, SecondRelease, CancelAfter, UnsafeClicks, Sessions;
-            public bool Renew, Renewed;
+            public int BlankFrames, BlanksSeen, Openings, Closings;
+            public bool Renew, Renewed, Preview, BlankPreview, ReplaceName, RenewAtClick;
             int focus;
-            bool renewOnNextFrame;
+            bool firstButtonReady;
 
             static Bitmap Resource(string name)
             {
@@ -62,13 +63,23 @@ namespace Vigia
                 int i = w.Pid;
                 if (!background && focus != i) return null;
                 bool locked = (i == 1 && Time < Release) || (i == 2 && Time < SecondRelease);
-                if (i == 1 && open[i] && Renew && !Renewed && !locked) {
-                    if (renewOnNextFrame) {
+                bool blank=false;
+                if (i == 1 && open[i] && !locked) {
+                    // O fundo já mostra o botão, mas ao voltar ao primeiro plano
+                    // o cliente redesenha o texto alguns quadros depois.
+                    if (!Renewed && ((Renew && Preview && BlanksSeen>=Math.Min(2,BlankFrames)) ||
+                        (RenewAtClick && firstButtonReady && !background))) {
                         Renewed = true;
                         Release = Time + 1500;
                         locked = true;
-                    } else if (background) renewOnNextFrame = true;
+                    } else if (background) { Preview=true; blank=BlankPreview; }
+                    else if (BlanksSeen<BlankFrames) {
+                        blank=true;
+                        BlanksSeen++;
+                    }
                 }
+                bool swapped=i==1 && !background && firstButtonReady && ReplaceName;
+                if (i==1 && !background) firstButtonReady=open[i] && !locked && !blank;
                 var frame = new Bitmap(800, 600);
                 using (var g = Graphics.FromImage(frame)) {
                     g.Clear(Color.FromArgb(15, 19, 30));
@@ -78,6 +89,12 @@ namespace Vigia
                         // superior esquerdo dos painéis em (127, 72) nas duas imagens.
                         if (locked) g.DrawImageUnscaled(combat, 105, 57);
                         else g.DrawImageUnscaled(panel, 115, 58);
+                        if (blank) g.FillRectangle(Brushes.Black,144,459,325,28);
+                        if (swapped) {
+                            g.FillRectangle(Brushes.Black,248,152,180,23);
+                            using(var f=new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel))
+                                g.DrawString("OutroNome",f,Brushes.White,251,153);
+                        }
                     }
                 }
                 if (off[i]) {
@@ -90,24 +107,27 @@ namespace Vigia
                 return frame;
             }
 
-            public bool Click(Client w, Bitmap image, Rectangle button)
+            public bool Click(Client w, Bitmap image, Rectangle button,Action sent=null)
             {
                 int i = w.Pid;
                 Point p = Reading.Center(button);
                 if (focus == i && !off[i] && !Stop.IsCancellationRequested) {
                     if (!open[i] && new Rectangle(663, 327, 34, 34).Contains(p)) {
+                        if (i==1) Openings++;
                         open[i] = true;
                         return true;
                     }
                     if (open[i] && new Rectangle(450, 89, 30, 30).Contains(p)) {
+                        if (i==1) Closings++;
                         open[i] = false;
                         return true;
                     }
                     if (open[i] && new Rectangle(130, 450, 330, 42).Contains(p) &&
-                        (i != 1 || Time >= Release) && (i != 2 || Time >= SecondRelease) &&
+                        (i != 1 || (Time >= Release && firstButtonReady)) && (i != 2 || Time >= SecondRelease) &&
                         !Vision.FindDisable(image, Vision.FindPanel(image)).IsEmpty) {
                         Clicks[i]++;
                         ClickTime[i] = Time;
+                        if(sent!=null) sent();
                         open[i] = false;
                         off[i] = true;
                         return true;
@@ -151,12 +171,77 @@ namespace Vigia
             }
         }
 
+        static void CheckTransition(ScreenText engine, bool renew)
+        {
+            using (var games=new Games { BlankFrames=5, Renew=renew, BlankPreview=!renew }) {
+                var clients=games.Clients();
+                var history=new Board();
+                var log=new List<string>();
+                var guard=new Guard(games,engine,log.Add,s=>{},games.Stop.Token,history,
+                    ()=>TimeSpan.FromMilliseconds(games.Time),()=>"sim");
+                var results=guard.Dispatch(clients,null);
+                Check(games.Preview && games.BlanksSeen==5, "simular o redesenho depois da captura em segundo plano");
+                Check(games.Renewed==renew, "respeitar nova contagem no meio do redesenho");
+                Check(games.Openings==1 && games.Closings==0, "aguardar o texto sem fechar e reabrir o painel");
+                Check(games.UnsafeClicks==0 && games.Clicks[1]==1 && results[clients[0].Key]==Result.Done,
+                    "clicar uma vez só após a volta do botão em primeiro plano");
+                int delay=games.ClickTime[1]-games.Release;
+                Check(delay>=0 && delay<=300, "reagir aos cinco quadros em até 300 ms do relógio virtual");
+                string timing=history.Events().Find(e=>e.Pid==1).Timing;
+                Console.WriteLine(timing);
+                Check(timing.Contains("Fim da contagem observado ") && timing.Contains("Botão disponível ") &&
+                    timing.Contains("Do fim ao clique "+(renew?120:200)+" ms") && timing.Contains("Vigia minimizado = sim"),
+                    "medir da última transição observada até o clique, sem somar o tempo da confirmação");
+                Check(log.Exists(line=>line.Contains(timing)), "atividade e histórico usam a mesma medição");
+                Check(history.Events().Find(e=>e.Pid==2).Timing.Contains("Sem contagem observada") &&
+                    !history.Events().Exists(e=>e.Pid==3), "medições independentes, sem contar ícones ou janelas inativas");
+                Console.WriteLine("Fim do combate • 5 quadros sem texto • nova contagem {0} • {1} ms virtuais",renew,delay);
+            }
+        }
+
         [MTAThread] static int Main()
         {
             try {
                 var engine = new ScreenText();
                 CheckRelease(engine, false);
                 CheckRelease(engine, true);
+                CheckTransition(engine, false);
+                CheckTransition(engine, true);
+                using(var games=new Games { BlankFrames=12 }) {
+                    Make(games,engine).Manual(false);
+                    Check(games.BlanksSeen==12 && games.Openings==1 && games.Closings==0 &&
+                        games.Clicks[1]==1 && games.UnsafeClicks==0,
+                        "reaproveitar o painel na segunda tentativa após transição prolongada");
+                }
+                using(var games=new Games { RenewAtClick=true }) {
+                    Make(games,engine).Manual(false);
+                    Check(games.Renewed && games.UnsafeClicks==0 && games.Clicks[1]==1 &&
+                        games.ClickTime[1]>=games.Release,"combate recomeçou na última conferência antes do clique");
+                }
+                using(var games=new Games { ReplaceName=true }) {
+                    var clients=games.Clients();
+                    var result=Make(games,engine).Dispatch(clients,null);
+                    Check(games.Preview && games.Clicks[1]==0 && games.UnsafeClicks==0 &&
+                        result[clients[0].Key]==Result.Blocked,"personagem trocado no último quadro não recebe clique");
+                }
+                using(var games=new Games { BlankFrames=5, CancelAfter=8080 }) {
+                    bool canceled=false;
+                    try { Make(games,engine).Manual(false); }
+                    catch(OperationCanceledException) { canceled=true; }
+                    Check(canceled && games.BlanksSeen>0 && games.Clicks[1]==0 && games.Sessions==0,
+                        "F8 durante o redesenho cancela o pedido");
+                }
+                using(var games=new Games { CancelAfter=8110 }) {
+                    var board=new Board();
+                    var log=new List<string>();
+                    var guard=new Guard(games,engine,log.Add,s=>{},games.Stop.Token,board);
+                    bool canceled=false;
+                    try { guard.Manual(false); } catch(OperationCanceledException) { canceled=true; }
+                    var records=board.Events().FindAll(e=>e.Pid==1);
+                    Check(canceled && games.Clicks[1]==1 && records.Count==1 && records[0].Outcome=="Interrompido" &&
+                        records[0].Timing.Contains("Do fim ao clique") && log.Exists(s=>s.Contains(records[0].Timing)),
+                        "F8 após o clique mantém uma única medição no histórico e na atividade");
+                }
                 using (var games = new Games { Release=16800, SecondRelease=3400 }) {
                     Make(games, engine).Manual(false);
                     Check(games.Clicks[2]==1 && games.ClickTime[2]>=games.SecondRelease &&

@@ -367,7 +367,9 @@ namespace Vigia
             int x0 = cx - area.Left - Round(37*s);
             int y0 = cy - area.Top;
             Point p;
-            double score = prefix.Best(local, x0, y0, 5, 7, out p);
+            // O texto pode ficar alguns pixels fora do centro durante o redesenho.
+            // Ampliar a busca sem reduzir a confiança exigida nos dois modelos.
+            double score = prefix.Best(local, x0, y0, Math.Max(6,Round(11*s)), Math.Max(7,Round(7*s)), out p);
             if (score < .75) return Rectangle.Empty;
             Point text;
             if (label.Best(local, p.X+Round(45*s), p.Y, 1, 1, out text) < .73)

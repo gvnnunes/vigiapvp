@@ -89,6 +89,23 @@ try {
         $linhas[0]['criada_em'] === $antiga['criada_em'] && $linhas[0]['primeiro_uso'] > $antiga['criada_em'] &&
         $linhas[0]['personagens'] === ['Águia'] && $linhas[1]['personagens'] === $antes['personagens'],
         'reabrir SQLite e listar vínculos independentes');
+    $segundaId = $linhas[0]['id'];
+    $ref = hash('sha256', $segunda);
+    conferir(!vigia_administrar($db, $id, $ref, 'excluir') && vigia_listar($db) === $linhas,
+        'recusar confirmação de outra chave');
+    conferir(vigia_administrar($db, $segundaId, $ref, 'revogar') &&
+        vigia_administrar($db, $segundaId, $ref, 'excluir') &&
+        !vigia_validar($db, $segunda, ['Outro']) && vigia_listar($db, false) === [$linhas[1]],
+        'apagar chave revogada em banco sem tabela de falhas e preservar os demais vínculos');
+    conferir(!vigia_administrar($db, $segundaId, $ref, 'excluir'), 'recusar exclusão repetida');
+    $nova = vigia_criar($db);
+    $novaId = vigia_listar($db, false)[0]['id'];
+    foreach (['excluir', 'revogar', 'reativar'] as $acao) {
+        conferir(!vigia_administrar($db, $novaId, $ref, $acao), 'ignorar formulário antigo de ' . $acao);
+    }
+    conferir(vigia_administrar($db, $novaId, hash('sha256', $nova), 'excluir') &&
+        !vigia_validar($db, $nova) && vigia_listar($db, false) === [$linhas[1]],
+        'apagar chave ainda sem uso');
     echo "Banco de chaves SQLite OK em PHP ", PHP_VERSION, PHP_EOL;
 } catch (Throwable $erro) {
     fwrite(STDERR, $erro->getMessage() . PHP_EOL);

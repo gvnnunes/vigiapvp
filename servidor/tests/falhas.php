@@ -76,6 +76,24 @@ try {
         'limites e identificadores independentes entre chaves');
     $db = vigia_db_falhas();
     conferir_falhas((int) $db->query('SELECT COUNT(*) FROM falhas')->fetchColumn() === 101, 'persistência no SQLite');
+    $ref = hash('sha256', $chave);
+    $db->exec("CREATE TRIGGER impedir BEFORE DELETE ON chaves BEGIN SELECT RAISE(ABORT, 'simulação'); END");
+    $falhou = false;
+    try {
+        vigia_administrar($db, $id, $ref, 'excluir');
+    } catch (PDOException $ex) {
+        $falhou = true;
+    }
+    $db->exec('DROP TRIGGER impedir');
+    conferir_falhas($falhou && !$db->inTransaction() &&
+        (int) $db->query('SELECT COUNT(*) FROM falhas')->fetchColumn() === 101 &&
+        vigia_listar($db)[1]['personagens'] === ['Lince'], 'desfazer exclusão incompleta');
+    conferir_falhas(vigia_administrar($db, $id, $ref, 'excluir') &&
+        !vigia_validar($db, $chave) && vigia_receber_falha($db, $chave, $falha) === 403 &&
+        (int) $db->query('SELECT COUNT(*) FROM personagens')->fetchColumn() === 0 &&
+        (int) $db->query('SELECT COUNT(*) FROM falhas')->fetchColumn() === 1 &&
+        vigia_validar($db, $nova) && !$db->query('PRAGMA foreign_key_check')->fetch(),
+        'apagar apenas vínculos e falhas da chave excluída');
     echo "Relatórios de falhas, autorização, limites e reenvio OK em PHP ", PHP_VERSION, PHP_EOL;
 } catch (Throwable $erro) {
     fwrite(STDERR, $erro->getMessage() . PHP_EOL);

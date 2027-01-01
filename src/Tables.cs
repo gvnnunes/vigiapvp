@@ -76,11 +76,11 @@ namespace Vigia
                     AccessibleName="Personagens e estado do PvP";
                     empty="Nenhuma janela do jogo identificada.";
                     AddColumn("Personagem",20,Ink,true);
-                    AddColumn("PID",10,Dim,false);
+                    AddColumn("PID",8,Dim,false);
                     AddColumn("Modo PvP",14,Dim,true);
                     AddColumn("Situação",22,Dim,false);
                     Columns[3].CellTemplate=new SituationCell();
-                    AddColumn("Leitura",12,Dim,false);
+                    AddColumn("Leitura",14,Dim,false);
                     AddAction("PvP",12,Blue,Color.FromArgb(30,63,99));
                     AddAction("Vigia",10,Ink,Color.FromArgb(48,62,81));
                     actionTip=new ToolTip { OwnerDraw=true, ShowAlways=true };
@@ -341,13 +341,16 @@ namespace Vigia
                 case "Painel indisponível":
                 case "Painel PvP não abriu": return "O Vigia não conseguiu localizar o painel PvP.\nAbra o painel no jogo e use Ler personagens.";
                 case "Botão não reconhecido": return "O Vigia não conseguiu validar o botão de PvP.\nConfira se o painel está visível e o botão liberado.";
+                case "Botão mudou antes do clique": return "O botão de desativar deixou de estar legível na última\nconferência. O Vigia não clicou nesse quadro.";
                 case "Clique bloqueado ou imagem mudou": return "O Vigia não pôde clicar com segurança. Deixe a janela\nem primeiro plano e evite mover o mouse durante a ação.";
                 default: return "Consulte Atividade do bot para ver os detalhes\nda última tentativa nesta janela.";
             }
         }
 
-        public static void Rows(DataGridView grid,List<PlayerRow> data)
+        public static void Rows(DataGridView grid,List<PlayerRow> data,Reactivation timers=null)
         {
+            string header=timers==null?"Leitura":"Reativar em";
+            if(grid.Columns[4].HeaderText!=header) grid.Columns[4].HeaderText=header;
             Update(grid,data.Count,delegate(int i,DataGridViewRow row) {
                 var item=data[i];
                 row.Tag=item.Key;
@@ -357,7 +360,13 @@ namespace Vigia
                 Set(row,1,item.Pid.ToString());
                 Set(row,2,item.Mode==Ring.Red?"Ativo":item.Mode==Ring.Blue?"Inativo":"Incerto");
                 Set(row,3,item.Detail??"");
-                Set(row,4,item.Seen==default(DateTime)?"—":item.Seen.ToString("HH:mm:ss"));
+                string seen=item.Seen==default(DateTime)?"—":item.Seen.ToString("HH:mm:ss");
+                string remaining=timers==null?"":timers.Remaining(item);
+                Set(row,4,timers==null?seen:remaining.Length==0?"—":remaining);
+                Tint(row.Cells[4],remaining.Length>0?Mint:Dim);
+                row.Cells[4].ToolTipText=timers==null?"":(remaining.Length>0?
+                    "Tempo até reativar o PvP deste personagem.":"Sem contagem ativa para este personagem.")+
+                    "\nÚltima leitura • "+seen;
                 string action=PlayerAction(item);
                 Set(row,5,action);
                 Set(row,6,named?"Retirar":"Só janela");
@@ -383,6 +392,8 @@ namespace Vigia
                 Set(row,3,item.Origin??"");
                 string result=item.Outcome??"";
                 Set(row,4,result);
+                row.Cells[4].ToolTipText=String.IsNullOrWhiteSpace(item.Timing)?"":
+                    result+"\n"+item.Timing.Replace(" • ","\n");
                 string label=result.ToLowerInvariant();
                 Tint(row.Cells[4],label.StartsWith("confirmad") || label.StartsWith("mudança detectada")?Mint:
                     label.StartsWith("já ")?Dim:Amber);

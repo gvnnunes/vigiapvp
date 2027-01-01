@@ -86,6 +86,11 @@ namespace Vigia
             SetMinutes(value);
             restoring=false;
         }
+        public void SetIndividual(bool individual)
+        {
+            automatic.AccessibleName=individual?"Reativar o PvP automaticamente por personagem":
+                "Reativar o PvP automaticamente em todas as contas";
+        }
         public void ShowStatus(string text,bool error)
         {
             if(Editing && !error) {
@@ -98,7 +103,7 @@ namespace Vigia
         }
         void UpdateEditor()
         {
-            // Centraliza o conjunto "30 min" também quando o número tem 1, 3 ou 4 dígitos.
+            // Centraliza o valor e a unidade também quando o número tem 1, 3 ou 4 dígitos.
             float scale=Height/72f;
             int digits=Math.Max(1,Math.Min(input.TextLength,4));
             unit.Left=more.Left-(int)Math.Round(scale*(35+(4-digits)*4.5));

@@ -9,6 +9,7 @@ namespace Vigia
     {
         public string Key, Name="", Detail="Aguardando leitura";
         public int Pid;
+        public long Started;
         public Ring Mode;
         public DateTime Seen;
         internal Ring Candidate;
@@ -127,9 +128,10 @@ namespace Vigia
         PlayerRow Row(Client client)
         {
             PlayerRow r;
-            if(!players.TryGetValue(client.Key,out r)) {
-                r=new PlayerRow {Key=client.Key,Pid=client.Pid};
-                players.Add(client.Key,r);
+            if(!players.TryGetValue(client.Key,out r) || (client.Started!=0 && r.Started!=client.Started)) {
+                r=new PlayerRow {Key=client.Key,Pid=client.Pid,Started=client.Started};
+                players[client.Key]=r;
+                panels.Remove(client.Key);
                 version++;
             }
             return r;
@@ -190,10 +192,10 @@ namespace Vigia
                 return saved.Reading;
             }
         }
-        void Save(PlayerRow row,bool enable,string origin,string result)
+        void Save(PlayerRow row,bool enable,string origin,string result,string timing=null)
         {
             var e=new Entry { Time=DateTime.Now,Pid=row.Pid,Name=row.Name,Enable=enable,
-                Origin=origin,Outcome=result };
+                Origin=origin,Outcome=result,Timing=timing };
             timeline.Insert(0,e);
             if(timeline.Count>Capacity) timeline.RemoveAt(Capacity);
             historyVersion++;
@@ -241,7 +243,8 @@ namespace Vigia
                 version++;
             }
         }
-        public void Record(Client w,string name,bool enable,bool manual,Result result,bool verifying,string failure=null)
+        public void Record(Client w,string name,bool enable,bool manual,Result result,bool verifying,string failure=null,
+            string timing=null)
         {
             lock(gate) {
                 if(Ignore(w,name)) return;
@@ -260,7 +263,10 @@ namespace Vigia
                         outcome=verifying?"Confirmado depois":(enable?"Já estava ativo":"Já estava inativo");
                         break;
                     case Result.Done: outcome="Confirmado"; break;
-                    case Result.InCombat: outcome="Aguardando fim do combate"; record=false; break;
+                    case Result.InCombat:
+                        outcome="Aguardando fim do combate";
+                        record=timing!=null; // A contagem pode reiniciar após o envio do clique.
+                        break;
                     case Result.Canceled: outcome="Interrompido"; break;
                     case Result.Queued: outcome="Aguardando servidor"; record=!verifying; break;
                     case Result.Unconfirmed: outcome="Sem confirmação"; record=!verifying; break;
@@ -277,7 +283,7 @@ namespace Vigia
                 }
                 r.Detail=result==Result.Done?(enable?"Ativação confirmada":"Desativação confirmada"):outcome;
                 version++;
-                if(record) Save(r,enable,manual?"Manual":enable?"Temporizador":"Automática",outcome);
+                if(record) Save(r,enable,manual?"Manual":enable?"Temporizador":"Automática",outcome,timing);
             }
         }
     }

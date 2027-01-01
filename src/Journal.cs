@@ -14,12 +14,15 @@ namespace Vigia
         public bool Enable;
         public string Origin;
         public string Outcome;
+        public string Timing;
     }
 
     internal sealed class Journal
     {
         internal const string Header="Data e hora\tPersonagem\tPID\tAção\tOrigem\tResultado";
         const string DateFormat="dd/MM/yyyy HH:mm:ss.fff";
+        // Manter o arquivo de seis colunas legível por versões anteriores.
+        const string TimingSeparator="  |  Medição • ";
         static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
         readonly object gate=new object();
         public string FilePath { get; private set; }
@@ -33,12 +36,12 @@ namespace Vigia
         }
 
         // Manter uma linha por ação e impedir fórmulas ao importar o texto em planilhas.
-        static string Field(string value)
+        static string Field(string value,int limit=400)
         {
             if(String.IsNullOrEmpty(value)) return "";
             var clean=new StringBuilder();
             foreach(char c in value) {
-                if(clean.Length>=400) break;
+                if(clean.Length>=limit) break;
                 clean.Append(Char.IsControl(c) || c=='\u2028' || c=='\u2029' || c=='\uFEFF' ? ' ' : c);
             }
             string text=clean.ToString().Trim();
@@ -58,9 +61,11 @@ namespace Vigia
                     if(entry==null) throw new ArgumentNullException("entry");
                     DateTime time=entry.Time==default(DateTime) ? DateTime.Now : entry.Time;
                     if(time.Kind==DateTimeKind.Utc) time=time.ToLocalTime();
+                    string result=Field(entry.Outcome),timing=Field(entry.Timing,300);
+                    if(timing.Length>0) result+=TimingSeparator+timing;
                     string line=String.Join("\t",time.ToString(DateFormat,Invariant),Field(entry.Name),
                         entry.Pid.ToString(Invariant),entry.Enable?"Ativar":"Desativar",
-                        Field(entry.Origin),Field(entry.Outcome));
+                        Field(entry.Origin),result);
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                     using(var file=new FileStream(FilePath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read)) {
                         bool empty=file.Length==0;
@@ -91,8 +96,8 @@ namespace Vigia
                 try {
                     using(var file=new FileStream(FilePath,FileMode.Open,FileAccess.Read,
                         FileShare.ReadWrite|FileShare.Delete)) {
-                        // Cada linha gravada ocupa menos de 4 KiB, mesmo em UTF-8.
-                        long start=Math.Max(0,file.Length-(limit+1L)*4096);
+                        // Incluindo a medição, cada linha ocupa menos de 5 KiB em UTF-8.
+                        long start=Math.Max(0,file.Length-(limit+1L)*5120);
                         file.Position=start;
                         using(var reader=new StreamReader(file,Encoding.UTF8,true)) {
                             if(start>0) reader.ReadLine();
@@ -106,8 +111,14 @@ namespace Vigia
                                     NumberStyles.Integer,Invariant,out pid) ||
                                     (parts[3]!="Ativar" && parts[3]!="Desativar")) continue;
                                 if(tail.Count==limit) tail.Dequeue();
+                                string result=parts[5],timing=null;
+                                int split=result.IndexOf(TimingSeparator,StringComparison.Ordinal);
+                                if(split>=0) {
+                                    timing=Unquote(result.Substring(split+TimingSeparator.Length));
+                                    result=result.Substring(0,split);
+                                }
                                 tail.Enqueue(new Entry { Time=time, Name=Unquote(parts[1]), Pid=pid,
-                                    Enable=parts[3]=="Ativar", Origin=Unquote(parts[4]), Outcome=Unquote(parts[5]) });
+                                    Enable=parts[3]=="Ativar", Origin=Unquote(parts[4]), Outcome=Unquote(result), Timing=timing });
                             }
                         }
                     }

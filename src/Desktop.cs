@@ -26,7 +26,7 @@ namespace Vigia
         List<Client> Clients();
         bool Focus(Client w);
         Bitmap Grab(Client w, bool background);
-        bool Click(Client w, Bitmap source, Rectangle rect);
+        bool Click(Client w, Bitmap source, Rectangle rect,Action sent=null);
         bool MinimizeMap(Client w, Func<Bitmap,bool> stillExpanded);
         void Wait(int milliseconds);
         void Begin();
@@ -77,6 +77,13 @@ namespace Vigia
         bool moved;
 
         public Desktop(CancellationToken t,Func<Client,bool> isIncluded=null) { token=t; included=isIncluded; }
+        // Consultar o HWND capturado na thread da interface sem restaurar ou
+        // ativar o Vigia. Ocultar na bandeja também pode ocorrer sem minimizar.
+        internal static string MinimizedState(IntPtr vigia)
+        {
+            if(!IsWindow(vigia)) return "indisponível";
+            return (IsIconic(vigia)?"sim":"não")+(IsWindowVisible(vigia)?"":" (bandeja)");
+        }
         public List<Client> Clients()
         {
             var found = new List<Client>();
@@ -140,10 +147,33 @@ namespace Vigia
                 (ownFocus || w.Hwnd!=GetForegroundWindow())) ShowWindowAsync(w.Hwnd,7);
             if (ownFocus && IsWindow(previous) && !IsIconic(previous)) SetForegroundWindow(previous);
         }
+        bool Selectable(Client w)
+        {
+            return Valid(w) && (included==null || included(w));
+        }
+        internal static bool AcquireFocus(Func<bool> available,Func<bool> focused,
+            Action requestForeground,Action requestAutomation,Action<int> wait)
+        {
+            // Sequência da 1.0.9. A janela pode levar alguns quadros para
+            // assumir o primeiro plano após cada pedido de foco.
+            if(!available()) return false;
+            requestForeground();
+            for(int i=0;i<8 && !focused();i++) wait(45);
+            if(!focused()) {
+                if(!available()) return false;
+                try { requestAutomation(); }
+                catch(System.Windows.Automation.ElementNotAvailableException) { return false; }
+                catch(InvalidOperationException) { }
+                catch(COMException) { }
+                for(int i=0;i<6 && !focused();i++) wait(50);
+            }
+            wait(160);
+            return available() && focused();
+        }
         public bool Focus(Client w)
         {
             token.ThrowIfCancellationRequested();
-            if (!Valid(w) || (included!=null && !included(w))) return false;
+            if (!Selectable(w)) return false;
             if (IsIconic(w.Hwnd)) {
                 if(!minimized.Exists(item=>item.Key==w.Key)) minimized.Add(w);
                 ShowWindowAsync(w.Hwnd,9);
@@ -151,21 +181,19 @@ namespace Vigia
                 Wait(260);
             }
             if (GetForegroundWindow()!=w.Hwnd) {
-                SetForegroundWindow(w.Hwnd);
-                for(int i=0; i<8 && GetForegroundWindow()!=w.Hwnd; i++) Wait(45);
-                if(GetForegroundWindow()!=w.Hwnd && Valid(w) && !IsIconic(w.Hwnd)) {
-                    // O cliente pode ainda não ter recebido foco ao voltar da minimização.
-                    try {
+                if(!AcquireFocus(()=>Selectable(w) && !IsIconic(w.Hwnd),
+                    ()=>GetForegroundWindow()==w.Hwnd,
+                    ()=>SetForegroundWindow(w.Hwnd),
+                    delegate {
+                        token.ThrowIfCancellationRequested();
                         var element=System.Windows.Automation.AutomationElement.FromHandle(w.Hwnd);
-                        if(element!=null && element.Current.ProcessId==w.Pid) element.SetFocus();
-                    } catch(System.Windows.Automation.ElementNotAvailableException) { return false; }
-                      catch(InvalidOperationException) { }
-                      catch(COMException) { }
-                    for(int i=0;i<6 && GetForegroundWindow()!=w.Hwnd;i++) Wait(50);
-                }
-                Wait(160);
+                        if(element!=null && element.Current.ProcessId==w.Pid && Selectable(w) && !IsIconic(w.Hwnd)) {
+                            token.ThrowIfCancellationRequested();
+                            element.SetFocus();
+                        }
+                    },Wait)) return false;
             }
-            if (GetForegroundWindow()!=w.Hwnd || IsIconic(w.Hwnd)) return false;
+            if (!Selectable(w) || GetForegroundWindow()!=w.Hwnd || IsIconic(w.Hwnd)) return false;
             last=w.Hwnd;
             return true;
         }
@@ -187,6 +215,15 @@ namespace Vigia
             if (!Geometry(w,out r)) return null;
             bool front=GetForegroundWindow()==w.Hwnd;
             if (!front && !background) return null;
+            if (front) return Capture(w,r,true);
+            return BackgroundCapture.TryGrab(w.Hwnd,delegate {
+                Rectangle current;
+                if(!Geometry(w,out current) || current!=r) return null;
+                return Capture(w,r,false);
+            },token);
+        }
+        static Bitmap Capture(Client w,Rectangle r,bool front)
+        {
             var b=new Bitmap(r.Width,r.Height,PixelFormat.Format32bppRgb);
             bool ok=false;
             try {
@@ -200,9 +237,13 @@ namespace Vigia
                         finally { g.ReleaseHdc(hdc); }
                     }
                 }
-                return ok ? b : null;
-            } catch (System.ComponentModel.Win32Exception) { ok=false; return null; }
-              finally { if(!ok) b.Dispose(); }
+                Rectangle after;
+                if(!ok || (!front && (!Geometry(w,out after) || after!=r))) return null;
+                var result=b;
+                b=null;
+                return result;
+            } catch (System.ComponentModel.Win32Exception) { return null; }
+              finally { if(b!=null) b.Dispose(); }
         }
         static bool ButtonsFree()
         {
@@ -249,7 +290,7 @@ namespace Vigia
         }
 
         // Revalida foco, tamanho, posição, janela sob o cursor e conteúdo antes de clicar.
-        public bool Click(Client w, Bitmap source, Rectangle rect)
+        public bool Click(Client w, Bitmap source, Rectangle rect,Action sent=null)
         {
             token.ThrowIfCancellationRequested();
             if(included!=null && !included(w)) return false;
@@ -281,7 +322,12 @@ namespace Vigia
             down.Mouse.Flags=2; up.Mouse.Flags=4;
             if (SendInput(1,new Input[]{down},Marshal.SizeOf(typeof(Input)))!=1) return false;
             bool released=false;
-            try { Thread.Sleep(56); }
+            try {
+                // Marcar o pressionamento efetivo antes da soltura e da espera
+                // pela resposta do jogo. Não escrever em disco neste trecho.
+                if(sent!=null) sent();
+                Thread.Sleep(56);
+            }
             finally { released=SendInput(1,new Input[]{up},Marshal.SizeOf(typeof(Input)))==1; }
             Wait(250);
             return released;

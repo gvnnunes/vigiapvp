@@ -94,9 +94,12 @@ namespace Vigia
                 Check(b.Events().Count==1 && b.Events()[0].Origin=="Observada","mudança visual persistente");
                 b.Record(z,"",false,false,Result.InCombat,false);
                 Check(b.Events().Count==1,"espera não é desligamento");
-                b.Record(z,"",false,false,Result.Done,false);
+                const string timing="Fim observado 17:12:16.283 • Clique 17:12:16.537 • Demora 254 ms • Vigia minimizado sim";
+                b.Record(z,"",false,false,Result.Done,false,timing:timing);
                 Check(b.Events().Count==2 && b.Events()[0].Name=="Azul" && b.Events()[0].Origin=="Automática"
                     && b.Players()[1].Mode==Ring.Blue,"resultados automáticos");
+                Check(b.Events()[0].Timing==timing && b.Events()[0].Outcome=="Confirmado" &&
+                    b.Players()[1].Detail=="Desativação confirmada","medição não altera o resultado nem a situação");
                 b.Record(z,"",false,false,Result.Inactive,false);
                 Check(b.Events().Count==2,"inativo preservado sem entrada duplicada");
                 b.Record(z,"Azul",true,true,Result.Done,false);
@@ -112,6 +115,8 @@ namespace Vigia
                 var fresh=new Board(new Journal(folder));
                 Check(fresh.Events().Count==4 && fresh.Events()[1].Name=="Azul" &&
                     fresh.Events()[3].Name=="Rosa","restauração do histórico");
+                Check(fresh.Events()[2].Timing==timing && fresh.Events().Count(e=>e.Timing!=null)==1,
+                    "medição persiste somente no registro original");
                 Console.WriteLine("Board: {0} testes OK.",count);
                 return 0;
             } catch(Exception e) { Console.WriteLine(e); return 1; }
